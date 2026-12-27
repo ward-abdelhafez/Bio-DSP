@@ -6,7 +6,8 @@
 
 namespace biodsp {
 
-class ButterworthBandpass {
+template <typename T>
+class BasicButterworthBandpass {
  public:
   bool configure(double fs, double low_hz, double high_hz, int order = 4) noexcept {
     SosCascade sos{};
@@ -27,8 +28,8 @@ class ButterworthBandpass {
 
   void reset() noexcept { filter_.reset(); }
 
-  [[nodiscard]] double process(double x) noexcept {
-    const double xin = usable_or_zero(x);
+  [[nodiscard]] T process(T x) noexcept {
+    const T xin = usable_or_zero(x);
     if (!ready_) {
       return xin;
     }
@@ -43,7 +44,7 @@ class ButterworthBandpass {
   [[nodiscard]] const SosCascade& sos() const noexcept { return sos_; }
 
  private:
-  SosFilter filter_{};
+  BasicSosFilter<T> filter_{};
   SosCascade sos_{};
   double fs_ = 0.0;
   double low_hz_ = 0.0;
@@ -52,7 +53,10 @@ class ButterworthBandpass {
   bool ready_ = false;
 };
 
-class NotchFilter {
+using ButterworthBandpass = BasicButterworthBandpass<double>;
+
+template <typename T>
+class BasicNotchFilter {
  public:
   bool configure(double fs, double f0_hz, double q = 30.0) noexcept {
     BiquadCoeffs c{};
@@ -72,7 +76,7 @@ class NotchFilter {
 
   void reset() noexcept { biquad_.reset(); }
 
-  [[nodiscard]] double process(double x) noexcept {
+  [[nodiscard]] T process(T x) noexcept {
     if (!ready_) {
       return usable_or_zero(x);
     }
@@ -86,12 +90,14 @@ class NotchFilter {
   [[nodiscard]] double q() const noexcept { return q_; }
 
  private:
-  Biquad biquad_{};
+  BasicBiquad<T> biquad_{};
   BiquadCoeffs coeffs_{};
   double fs_ = 0.0;
   double f0_hz_ = 0.0;
   double q_ = 30.0;
   bool ready_ = false;
 };
+
+using NotchFilter = BasicNotchFilter<double>;
 
 }  // namespace biodsp

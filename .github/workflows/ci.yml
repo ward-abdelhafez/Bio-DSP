@@ -59,7 +59,9 @@ jobs:
           key: mitdb-${{ hashFiles('tests/mitdb_sha256.txt') }}
 
       - name: MIT-BIH beat detection (subset)
-        run: python tests/validate_mitbih.py --exe build/biodsp_ecg_rpeaks
+        run: |
+          python tests/validate_mitbih.py --exe build/biodsp_ecg_rpeaks
+          python tests/validate_mitbih.py --exe build/biodsp_ecg_rpeaks --float
 
       - name: Benchmarks
         run: |

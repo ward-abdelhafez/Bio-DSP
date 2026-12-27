@@ -7,12 +7,12 @@
 
 namespace biodsp {
 
-template <std::size_t N>
+template <std::size_t N, typename T = double>
 class Radix2Fft {
   static_assert(N >= 2 && (N & (N - 1)) == 0, "FFT size must be a power of two");
 
  public:
-  using Complex = std::complex<double>;
+  using Complex = std::complex<T>;
 
   Radix2Fft() noexcept { init_tables(); }
 
@@ -33,15 +33,15 @@ class Radix2Fft {
     constexpr double kPi = 3.14159265358979323846;
     for (std::size_t i = 0; i < N / 2; ++i) {
       const double ang = -2.0 * kPi * static_cast<double>(i) / static_cast<double>(N);
-      twiddle_[i] = Complex(std::cos(ang), std::sin(ang));
+      twiddle_[i] = Complex(static_cast<T>(std::cos(ang)), static_cast<T>(std::sin(ang)));
     }
     for (std::size_t i = 0; i < N; ++i) {
-      hann_[i] = 0.5 * (1.0 - std::cos(2.0 * kPi * static_cast<double>(i) /
-                                      static_cast<double>(N - 1)));
+      hann_[i] = static_cast<T>(0.5 * (1.0 - std::cos(2.0 * kPi * static_cast<double>(i) /
+                                                     static_cast<double>(N - 1))));
     }
   }
 
-  void apply_hann(double* x) const noexcept {
+  void apply_hann(T* x) const noexcept {
     for (std::size_t i = 0; i < N; ++i) {
       x[i] *= hann_[i];
     }
@@ -70,19 +70,19 @@ class Radix2Fft {
     }
   }
 
-  void forward_real(const double* x, Complex* out) const noexcept {
+  void forward_real(const T* x, Complex* out) const noexcept {
     for (std::size_t i = 0; i < N; ++i) {
-      out[i] = Complex(x[i], 0.0);
+      out[i] = Complex(x[i], T(0));
     }
     forward_inplace(out);
   }
 
-  [[nodiscard]] const std::array<double, N>& hann() const noexcept { return hann_; }
+  [[nodiscard]] const std::array<T, N>& hann() const noexcept { return hann_; }
 
  private:
   std::array<std::size_t, N> bitrev_{};
   std::array<Complex, N / 2> twiddle_{};
-  std::array<double, N> hann_{};
+  std::array<T, N> hann_{};
 };
 
 }  // namespace biodsp

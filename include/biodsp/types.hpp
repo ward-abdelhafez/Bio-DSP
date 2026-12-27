@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <type_traits>
 
 namespace biodsp {
 
@@ -26,7 +27,24 @@ inline bool is_usable(double x) noexcept {
   return (bits & 0x7fffffffffffffffULL) <= limit;
 }
 
+// Same test for float samples. A template, so that integer arguments still pick
+// the double version instead of becoming ambiguous.
+template <typename T>
+  requires std::is_same_v<T, float>
+inline bool is_usable(T x) noexcept {
+  static_assert(sizeof(float) == sizeof(std::uint32_t), "Bio-DSP requires a 32-bit float");
+  std::uint32_t bits = 0;
+  std::memcpy(&bits, &x, sizeof bits);
+  return (bits & 0x7fffffffu) <= 0x4f800000u;  // 2^32
+}
+
 inline double usable_or_zero(double x) noexcept { return is_usable(x) ? x : 0.0; }
+
+template <typename T>
+  requires std::is_same_v<T, float>
+inline T usable_or_zero(T x) noexcept {
+  return is_usable(x) ? x : 0.0f;
+}
 
 // Configuration values must be usable (finite and inside the ADC magnitude
 // range) so that later comparisons and llround cannot see NaN or Inf.
@@ -39,13 +57,19 @@ enum ArtifactFlag : std::uint32_t {
   kArtifactNonFinite = 1u << 2,
 };
 
-struct BiquadCoeffs {
-  double b0 = 1.0;
-  double b1 = 0.0;
-  double b2 = 0.0;
-  double a1 = 0.0;
-  double a2 = 0.0;
+// Sample types the streaming classes accept. Filters are always designed in double.
+template <typename T>
+inline constexpr bool kIsSampleType = std::is_same_v<T, double> || std::is_same_v<T, float>;
+
+template <typename T>
+struct BasicBiquadCoeffs {
+  T b0 = T(1);
+  T b1 = T(0);
+  T b2 = T(0);
+  T a1 = T(0);
+  T a2 = T(0);
 };
+using BiquadCoeffs = BasicBiquadCoeffs<double>;
 
 inline constexpr int kMaxSosSections = 8;
 

@@ -3,7 +3,8 @@
 
 Needs arm-none-eabi-g++ (with newlib) and qemu-system-arm. ESP32 code is
 compiled too when xtensa-esp32-elf-g++ is on PATH (required with --esp32).
-QEMU does not model instruction timing, so nothing here measures speed.
+QEMU can count instructions but does not model how long they take, so nothing here
+measures speed.
 """
 
 from __future__ import annotations
@@ -28,11 +29,11 @@ TARGETS = {
 }
 UNIT_TESTS = [
     "test_main", "test_ring_buffer", "test_filters", "test_artifact", "test_ecg", "test_ecg_robust",
-    "test_emg", "test_eeg", "test_robustness", "test_c_api", "test_pr_c",
+    "test_emg", "test_eeg", "test_robustness", "test_c_api", "test_pr_c", "test_float",
 ]
 # Absolute below 1, relative above. Coefficients come from each platform's libm,
 # so the last bits may differ.
-TOL = 1e-9
+TOL = {"double": 1e-9, "float": 1e-4}
 PIPES = {1: "ECG", 2: "EMG", 3: "EEG-256"}
 
 
@@ -52,8 +53,9 @@ def arm_build(out: Path, flags: list, sources: list, extra: list) -> Path:
     return out
 
 
-def qemu(machine: str, elf: Path) -> str:
-    return sh(["qemu-system-arm", "-M", machine, "-nographic", "-monitor", "none", "-serial", "none",
+def qemu(machine: str, elf: Path, count: bool = False) -> str:
+    icount = ["-icount", "shift=0"] if count else []
+    return sh(["qemu-system-arm", "-M", machine, "-nographic", "-monitor", "none", "-serial", "none", *icount,
                "-semihosting-config", "enable=on,target=native", "-kernel", elf], timeout=300,
               stdin=subprocess.DEVNULL)
 
@@ -88,34 +90,36 @@ def check_target(name: str, host_text: str, work: Path) -> list[str]:
     log.append(f"[{name}] unit tests in QEMU: {units.strip().splitlines()[-1]}")
 
     strict = ["-fno-exceptions", "-fno-rtti"]
-    out, beats, sizes = parse(qemu(machine, arm_build(work / f"{name}-parity.elf", flags, [MCU / "parity.cpp"], strict)))
+    out, beats, sizes = parse(qemu(machine, arm_build(work / f"{name}-parity.elf", flags, [MCU / "parity.cpp"], strict), count=True))
     ref, ref_beats, ref_sizes = parse(host_text)
     if out.keys() != ref.keys() or not all(s[0] == 1 for s in [*sizes.values(), *ref_sizes.values()]):
         raise RuntimeError(f"{name}: a pipeline is missing or failed to configure")
-    if beats != ref_beats or len(beats) < 20:
+    if beats != ref_beats or len(beats) < 40:
         raise RuntimeError(f"{name}: beats differ from desktop: {beats} vs {ref_beats}")
     log.append(f"[{name}] R peaks: all {len(beats)} at the same sample as on desktop")
     for pipe, rows in ref.items():
+        tol = TOL["float" if pipe.endswith("-float") else "double"]
         if len(rows) != len(out[pipe]):
             raise RuntimeError(f"{name}: {pipe} has a different number of samples")
         diffs = [abs(a - b) / max(1.0, abs(a)) for ra, rb in zip(rows, out[pipe]) for a, b in zip(ra, rb)]
         worst = max(diffs)
-        if not all(math.isfinite(d) for d in diffs) or worst > TOL:
-            raise RuntimeError(f"{name}: {pipe} differs from desktop by {worst:.3g} (limit {TOL:g})")
+        if not all(math.isfinite(d) for d in diffs) or worst > tol:
+            raise RuntimeError(f"{name}: {pipe} differs from desktop by {worst:.3g} (limit {tol:g})")
         same = sum(d == 0.0 for d in diffs) / len(diffs)
-        _, ram, cfg_stack, run_stack = sizes[pipe]
-        log.append(f"[{name}] {pipe:8s} max error vs desktop {worst:.1e} ({100 * same:.0f}% bit-identical)  "
-                   f"object {ram} B  stack configure {cfg_stack} B, process {run_stack} B")
+        _, ram, cfg_stack, run_stack, instr, instr_max = sizes[pipe]
+        log.append(f"[{name}] {pipe:13s} max error vs desktop {worst:.1e} ({100 * same:.0f}% bit-identical)  "
+                   f"object {ram} B  stack configure {cfg_stack} B, process {run_stack} B  "
+                   f"instructions per sample {instr}, worst {instr_max}")
 
-    base = None
-    for k in (0, *PIPES):
-        elf = arm_build(work / f"{name}-fp{k}.elf", flags, [MCU / "footprint.cpp"],
-                        [*strict, "-Os", f"-DBIODSP_FOOTPRINT={k}"])
-        size = text_size("arm-none-eabi-size", elf)
-        if base is None:
-            base = size
-        else:
-            log.append(f"[{name}] {PIPES[k]:8s} flash {size - base} B (-Os, with the libm functions it uses)")
+    def code_size(k: int, sample: str) -> int:
+        elf = arm_build(work / f"{name}-fp{k}-{sample}.elf", flags, [MCU / "footprint.cpp"],
+                        [*strict, "-Os", f"-DBIODSP_FOOTPRINT={k}", f"-DBIODSP_SAMPLE={sample}"])
+        return text_size("arm-none-eabi-size", elf)
+
+    base = code_size(0, "double")
+    for k, pipe in PIPES.items():
+        sizes_by_type = ", ".join(f"{t} {code_size(k, t) - base} B" for t in ("double", "float"))
+        log.append(f"[{name}] {pipe:8s} code {sizes_by_type} (-Os, with the libm functions it uses)")
     return log
 
 
@@ -124,7 +128,8 @@ def check_esp32(work: Path) -> list[str]:
     for k, pipe in PIPES.items():
         obj = work / f"esp32-fp{k}.o"
         sh(["xtensa-esp32-elf-g++", "-std=c++20", "-Os", *WARN, "-fno-exceptions", "-fno-rtti", "-mlongcalls",
-            f"-I{ROOT / 'include'}", f"-DBIODSP_FOOTPRINT={k}", "-c", MCU / "footprint.cpp", "-o", obj])
+            f"-I{ROOT / 'include'}", f"-DBIODSP_FOOTPRINT={k}", "-DBIODSP_SAMPLE=float",
+            "-Wdouble-promotion", "-c", MCU / "footprint.cpp", "-o", obj])
         log.append(f"[esp32] {pipe:8s} compiles, {text_size('xtensa-esp32-elf-size', obj)} B of code before linking libm")
     return log
 

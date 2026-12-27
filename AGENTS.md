@@ -38,7 +38,7 @@ These are **hard invariants**. A PR that violates them is not mergeable.
 3. Hot-path methods are `noexcept`. Core headers must compile with `-fno-exceptions -fno-rtti`. Do not throw from core headers. Report configuration errors with `bool` / status codes.
 4. No RTTI (`dynamic_cast`, `typeid`) in core headers.
 5. Coefficient design (Butterworth SOS, notch, Hann, twiddles) runs at **construction / `configure()`**, never per sample.
-6. Sample type in the public streaming API is IEEE-754 `double` unless a header is explicitly templated. Do not silently switch to `float` in v1; SciPy tolerances assume `double`.
+6. The default sample type is IEEE-754 `double`; SciPy tolerances assume it. Streaming classes are templates that also accept `float`. Keep the unsuffixed names `double`, write constants as `T(...)`, and compile with `-Wdouble-promotion`: the only `double` arithmetic allowed per sample in a `float` pipeline is the window sums in `window.hpp`.
 7. Guard every sample with `is_usable()` / `usable_or_zero()`, not `std::isfinite` (which `-ffast-math` removes): NaN, Inf and corrupt huge values must not poison IIR state. Replace non-finite input with `0` after raising the artifact flag, or skip the IIR update and emit `0`. Follow `SPEC.md`.
 8. The dedicated test `biodsp_zero_alloc` overrides global `operator new` and asserts **zero** allocations across streaming loops. If you add a pipeline, extend that test.
 9. C API `*_create` / `*_destroy` may allocate. C `*_process` must not.
@@ -66,6 +66,7 @@ python3 tests/validate_scipy.py --cli build/biodsp_cli --lib build/libbiodsp.so
 # ECG detection on MIT-BIH (downloads records from physionet.org on first use)
 python3 tests/validate_mitbih.py          # CI subset
 python3 tests/validate_mitbih.py --all    # all 48 records; run when the detector changes
+python3 tests/validate_mitbih.py --all --float
 
 # Cortex-M build, unit tests in QEMU, and comparison with desktop
 # (Debian/Ubuntu: gcc-arm-none-eabi libstdc++-arm-none-eabi-newlib qemu-system-arm)

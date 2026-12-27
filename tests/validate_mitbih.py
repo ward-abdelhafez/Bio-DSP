@@ -113,10 +113,10 @@ def score(true: np.ndarray, found: np.ndarray) -> tuple[int, np.ndarray]:
     return len(offsets), np.array(offsets)
 
 
-def run_record(record: str, exe: Path, cache: Path, hashes: dict[str, str]) -> tuple:
+def run_record(record: str, exe: Path, cache: Path, hashes: dict[str, str], precision: str) -> tuple:
     dat, atr = (fetch(cache, f"{record}.{e}", hashes[f"{record}.{e}"]) for e in ("dat", "atr"))
     out = subprocess.run(
-        [str(exe), str(FS), "60"], input=first_signal(dat).tobytes(), stdout=subprocess.PIPE, check=True
+        [str(exe), str(FS), "60", precision], input=first_signal(dat).tobytes(), stdout=subprocess.PIPE, check=True
     )
     found = np.array(out.stdout.split(), dtype=int)
     if np.any(np.diff(found) < int(0.200 * FS)):
@@ -141,7 +141,9 @@ def main() -> int:
     parser.add_argument("--all", action="store_true", help="all 48 records instead of the CI subset")
     parser.add_argument("--min-se", type=float, help="minimum sensitivity, percent")
     parser.add_argument("--min-ppv", type=float, help="minimum positive predictivity, percent")
+    parser.add_argument("--float", action="store_true", help="score the single-precision pipeline")
     args = parser.parse_args()
+    precision = "float" if args.float else "double"
     # The subset is deliberately harder than the database as a whole.
     min_se = args.min_se if args.min_se is not None else (99.6 if args.all else 99.2)
     min_ppv = args.min_ppv if args.min_ppv is not None else (99.7 if args.all else 99.1)
@@ -150,7 +152,7 @@ def main() -> int:
     records = sorted({n[:3] for n in hashes}) if args.all else SUBSET
     args.cache.mkdir(parents=True, exist_ok=True)
     with ThreadPoolExecutor(4) as pool:
-        rows = list(pool.map(lambda r: run_record(r, args.exe, args.cache, hashes), records))
+        rows = list(pool.map(lambda r: run_record(r, args.exe, args.cache, hashes, precision), records))
 
     print(f"{'record':>6} {'beats':>6} {'FN':>4} {'FP':>4} {'median dt ms':>13}")
     for record, beats, _, fn, fp, offsets in rows:
@@ -158,7 +160,7 @@ def main() -> int:
     beats, tp, fn, fp = (sum(r[k] for r in rows) for k in (1, 2, 3, 4))
     late = np.mean(np.abs(np.concatenate([r[5] for r in rows])) > 0.050 * FS)
     se, ppv = 100 * tp / beats, 100 * tp / (tp + fp)
-    print(f"{len(rows)} records, {beats} beats: Se {se:.2f}%  PPV {ppv:.2f}%  FN {fn}  FP {fp}  |dt|>50ms {late:.2%}")
+    print(f"{precision}: {len(rows)} records, {beats} beats: Se {se:.2f}%  PPV {ppv:.2f}%  FN {fn}  FP {fp}  |dt|>50ms {late:.2%}")
     if se < min_se or ppv < min_ppv:
         print(f"below the required Se {min_se}% / PPV {min_ppv}%")
         return 1

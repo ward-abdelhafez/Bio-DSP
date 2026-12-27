@@ -1,12 +1,13 @@
 // Runs every pipeline on an input that is bit-identical on all targets (integer
 // arithmetic only) and prints the results' bit patterns. tests/validate_mcu.py
 // compares the desktop and Cortex-M output. On the MCU it also reports how much
-// stack configure() and process() use.
+// stack configure() and process() use, and how many instructions process() runs.
 #include "biodsp/biodsp.hpp"
 
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <type_traits>
 
 namespace {
 
@@ -47,7 +48,24 @@ __attribute__((noinline)) long stack_used(Fn&& fn) {
   while (i < kStackWords && low[i] == 0xA5A5A5A5u) ++i;
   return static_cast<long>((kStackWords - i) * 4);
 }
+
+// SysTick. validate_mcu.py runs QEMU with -icount shift=0, where one instruction
+// takes 1 ns of emulated time, so one 25 MHz tick is 40 instructions. This counts
+// instructions, not cycles, and is no substitute for timing real hardware.
+constexpr std::uint32_t kInstrPerTick = 40;
+void counter_start() {
+  *reinterpret_cast<volatile std::uint32_t*>(0xE000E014u) = 0x00FFFFFFu;
+  *reinterpret_cast<volatile std::uint32_t*>(0xE000E018u) = 0u;
+  *reinterpret_cast<volatile std::uint32_t*>(0xE000E010u) = 5u;
+}
+std::uint32_t counter() { return *reinterpret_cast<volatile std::uint32_t*>(0xE000E018u); }
+std::uint32_t instructions(std::uint32_t from, std::uint32_t to) {
+  return ((from - to) & 0x00FFFFFFu) * kInstrPerTick;  // counts down
+}
 #else
+void counter_start() {}
+std::uint32_t counter() { return 0; }
+std::uint32_t instructions(std::uint32_t, std::uint32_t) { return 0; }
 template <typename Fn>
 long stack_used(Fn&& fn) {
   fn();
@@ -65,54 +83,72 @@ void print_bits(double v) {
 
 constexpr int kN = 5000;
 double g_out[kN][3];
-biodsp::EcgPipeline g_ecg;
-biodsp::EmgPipeline g_emg;
-biodsp::EegPipeline<128> g_eeg128;
-biodsp::EegPipeline<256> g_eeg256;
-biodsp::EegPipeline<512> g_eeg512;
-biodsp::EegPipeline<1024> g_eeg1024;
+std::uint32_t g_max_instr = 0;
+std::uint64_t g_sum_instr = 0;
 
-template <typename P, typename Cfg, typename Step>
-void run(const char* name, P& pipe, const Cfg& cfg, Step step) {
+template <typename T>
+struct Pipes {
+  biodsp::BasicEcgPipeline<T> ecg;
+  biodsp::BasicEmgPipeline<T> emg;
+  biodsp::EegPipeline<128, T> eeg128;
+  biodsp::EegPipeline<256, T> eeg256;
+  biodsp::EegPipeline<512, T> eeg512;
+  biodsp::EegPipeline<1024, T> eeg1024;
+};
+Pipes<double> g_double;
+Pipes<float> g_float;
+
+template <typename T, typename P, typename Cfg, typename Input, typename Store>
+void run(const char* name, P& pipe, const Cfg& cfg, Input input, Store store) {
   g_rng = 1;
+  g_max_instr = 0;
+  g_sum_instr = 0;
   bool ok = false;
   const long c = stack_used([&] { ok = pipe.configure(cfg); });
+  counter_start();
   const long s = stack_used([&] {
-    for (int i = 0; i < kN; ++i) step(i);
+    for (int i = 0; i < kN; ++i) {
+      const T x = static_cast<T>(input(i));
+      const std::uint32_t t0 = counter();
+      const auto out = pipe.process(x);
+      const std::uint32_t n = instructions(t0, counter());
+      g_sum_instr += n;
+      if (n > g_max_instr) g_max_instr = n;
+      store(i, out);
+    }
   });
-  std::printf("SIZE %s %d %lu %ld %ld\n", name, ok ? 1 : 0, static_cast<unsigned long>(sizeof(P)), c,
-              s);
+  const char* suffix = std::is_same_v<T, float> ? "-float" : "";
+  std::printf("SIZE %s%s %d %lu %ld %ld %lu %lu\n", name, suffix, ok ? 1 : 0,
+              static_cast<unsigned long>(sizeof(P)), c, s,
+              static_cast<unsigned long>(g_sum_instr / kN), static_cast<unsigned long>(g_max_instr));
   for (int i = 0; i < kN; ++i) {
-    std::printf("OUT %s", name);
+    std::printf("OUT %s%s", name, suffix);
     for (double v : g_out[i]) print_bits(v);
     std::printf("\n");
   }
 }
 
-template <typename P>
+template <typename T, typename P>
 void run_eeg(const char* name, P& pipe) {
   biodsp::EegConfig g;
   g.fs = 256.0;
-  run(name, pipe, g, [&](int i) {
-    const auto s = pipe.process(eeg_input(i));
-    g_out[i][0] = s.bands.alpha_abs;
-    g_out[i][1] = s.bands.beta_abs;
-    g_out[i][2] = s.bands.delta_rel;
+  run<T>(name, pipe, g, eeg_input, [](int i, const auto& s) {
+    g_out[i][0] = static_cast<double>(s.bands.alpha_abs);
+    g_out[i][1] = static_cast<double>(s.bands.beta_abs);
+    g_out[i][2] = static_cast<double>(s.bands.delta_rel);
   });
 }
 
-}  // namespace
-
-int main() {
+template <typename T>
+void run_all(Pipes<T>& p) {
   biodsp::EcgConfig e;
   e.fs = 250.0;
   int beats[64];
   int n_beats = 0;
-  run("ecg", g_ecg, e, [&](int i) {
-    const auto s = g_ecg.process(ecg_input(i));
-    g_out[i][0] = s.filtered;
-    g_out[i][1] = s.integrated;
-    g_out[i][2] = s.rmssd_ms;
+  run<T>("ecg", p.ecg, e, ecg_input, [&](int i, const auto& s) {
+    g_out[i][0] = static_cast<double>(s.filtered);
+    g_out[i][1] = static_cast<double>(s.integrated);
+    g_out[i][2] = static_cast<double>(s.rmssd_ms);
     if (s.r_peak && n_beats < 64) beats[n_beats++] = static_cast<int>(s.r_index);
   });
   for (int i = 0; i < n_beats; ++i) std::printf("BEAT %d\n", beats[i]);
@@ -120,17 +156,23 @@ int main() {
   biodsp::EmgConfig m;
   m.fs = 1000.0;
   m.threshold = 0.05;
-  run("emg", g_emg, m, [&](int i) {
-    const auto s = g_emg.process(emg_input(i));
-    g_out[i][0] = s.filtered;
-    g_out[i][1] = s.envelope;
+  run<T>("emg", p.emg, m, emg_input, [](int i, const auto& s) {
+    g_out[i][0] = static_cast<double>(s.filtered);
+    g_out[i][1] = static_cast<double>(s.envelope);
     g_out[i][2] = s.active ? 1.0 : 0.0;
   });
 
-  run_eeg("eeg128", g_eeg128);
-  run_eeg("eeg256", g_eeg256);
-  run_eeg("eeg512", g_eeg512);
-  run_eeg("eeg1024", g_eeg1024);
+  run_eeg<T>("eeg128", p.eeg128);
+  run_eeg<T>("eeg256", p.eeg256);
+  run_eeg<T>("eeg512", p.eeg512);
+  run_eeg<T>("eeg1024", p.eeg1024);
+}
+
+}  // namespace
+
+int main() {
+  run_all(g_double);
+  run_all(g_float);
   std::printf("DONE\n");
   return 0;
 }

@@ -25,6 +25,9 @@ struct Timing {
 biodsp::EcgPipeline ecg;
 biodsp::EmgPipeline emg;
 biodsp::EegPipeline<256> eeg;
+biodsp::EcgPipelineF ecg_f;
+biodsp::EmgPipelineF emg_f;
+biodsp::EegPipelineF<256> eeg_f;
 biodsp::SyntheticEcg ecg_gen;
 biodsp::SyntheticEmg emg_gen;
 biodsp::SyntheticEeg eeg_gen;
@@ -95,22 +98,38 @@ void run() {
   biodsp::EegConfig eeg_cfg;
   eeg_cfg.fs = 256.0;
 
-  if (!ecg.configure(ecg_cfg) || !emg.configure(emg_cfg) || !eeg.configure(eeg_cfg)) {
+  if (!ecg.configure(ecg_cfg) || !emg.configure(emg_cfg) || !eeg.configure(eeg_cfg) ||
+      !ecg_f.configure(ecg_cfg) || !emg_f.configure(emg_cfg) || !eeg_f.configure(eeg_cfg)) {
     Serial.println("configure() failed");
     return;
   }
 
   int beats = 0;
-  report("ECG", 250.0, measure(ecg_gen, [&](double x) {
-           const biodsp::EcgSample s = ecg.process(x);
+  int beats_f = 0;
+  report("ECG double", 250.0, measure(ecg_gen, [&](double x) {
+           const auto s = ecg.process(x);
            beats += s.r_peak ? 1 : 0;
            return s.integrated;
          }));
-  report("EMG", 1000.0, measure(emg_gen, [](double x) { return emg.process(x).envelope; }));
-  report("EEG-256", 256.0, measure(eeg_gen, [](double x) { return eeg.process(x).bands.alpha_rel; }));
+  ecg_gen.configure(ecg_sc);  // same signal again
+  report("ECG float", 250.0, measure(ecg_gen, [&](double x) {
+           const auto s = ecg_f.process(static_cast<float>(x));
+           beats_f += s.r_peak ? 1 : 0;
+           return s.integrated;
+         }));
+  report("EMG double", 1000.0, measure(emg_gen, [](double x) { return emg.process(x).envelope; }));
+  report("EMG float", 1000.0,
+         measure(emg_gen, [](double x) { return emg_f.process(static_cast<float>(x)).envelope; }));
+  report("EEG-256 double", 256.0,
+         measure(eeg_gen, [](double x) { return eeg.process(x).bands.alpha_rel; }));
+  report("EEG-256 float", 256.0, measure(eeg_gen, [](double x) {
+           return eeg_f.process(static_cast<float>(x)).bands.alpha_rel;
+         }));
 
-  Serial.print("Beats found: ");
-  Serial.println(beats);
+  Serial.print("Beats found (double, float): ");
+  Serial.print(beats);
+  Serial.print(", ");
+  Serial.println(beats_f);
 #if defined(ARDUINO_ARCH_ESP32)
   Serial.print("Loop task stack never used (bytes): ");
   Serial.println(static_cast<unsigned long>(uxTaskGetStackHighWaterMark(nullptr)));

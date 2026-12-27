@@ -106,27 +106,36 @@ After `cmake --install`, CMake projects can use `find_package(biodsp)` and link 
 
 Add `include/` to the include path and compile with C++20; `-fno-exceptions -fno-rtti` is supported. The C++ classes use no heap. The C API allocates once, in `*_create`.
 
-Measured with `arm-none-eabi-g++` 13.2 for Cortex-M4F:
+Every pipeline comes in `double` (the default) and `float`:
 
-| Pipeline | RAM (object) | Stack, `process()` | Stack, `configure()` | Code (`-Os`) |
+```cpp
+biodsp::EcgPipelineF ecg;       // same EcgConfig, float samples
+biodsp::EegPipelineF<256> eeg;
+```
+
+**Use `float` on chips without a double-precision FPU**, such as ESP32, ESP32-S3 and Cortex-M4F. On all 48 MIT-BIH records it finds and misses exactly as many beats as `double`. `SPEC.md` §1.1 lists its accuracy limits.
+
+Measured with `arm-none-eabi-g++` 13.2 for Cortex-M4F, shown as `double` / `float`:
+
+| Pipeline | RAM (object) | Stack, `process()` | Instructions per sample | Worst sample |
 | --- | ---: | ---: | ---: | ---: |
-| ECG | 25.7 KB | 0.4 KB | 2.3 KB | 27.5 KB |
-| EMG | 33.9 KB | 0.2 KB | 2.3 KB | 24.2 KB |
-| EEG, 128 samples | 20.2 KB | 3.3 KB | 0.1 KB | |
-| EEG, 256 samples | 23.8 KB | 6.4 KB | 0.1 KB | 12.8 KB |
-| EEG, 512 samples | 30.9 KB | 12.5 KB | 0.1 KB | |
-| EEG, 1024 samples | 45.3 KB | 24.8 KB | 0.1 KB | |
+| ECG | 25.8 / 13.4 KB | 0.4 / 0.4 KB | 7,100 / 3,100 | 73,000 / 18,000 |
+| EMG | 34.0 / 17.3 KB | 0.2 / 0.1 KB | 7,600 / 1,300 | 8,000 / 1,400 |
+| EEG, 128 samples | 20.2 / 10.4 KB | 3.3 / 1.7 KB | 6,200 / 1,600 | 344,000 / 41,000 |
+| EEG, 256 samples | 23.8 / 12.5 KB | 6.4 / 3.2 KB | 6,800 / 1,600 | 772,000 / 84,000 |
+| EEG, 512 samples | 31.0 / 16.6 KB | 12.5 / 6.3 KB | 7,100 / 1,600 | 1,717,000 / 173,000 |
+| EEG, 1024 samples | 45.3 / 24.8 KB | 24.8 / 12.4 KB | 7,000 / 1,500 | 3,787,000 / 357,000 |
 
-(1 KB = 1000 bytes. Code includes the math functions each pipeline pulls in.)
+1 KB = 1000 bytes. `configure()` needs up to 2.4 KB of stack. Code size with `-Os`, including math functions, is about 28 KB for ECG, 24 KB for EMG and 12 KB for EEG. Instruction counts come from an emulator. They are not timings: real chips take more than one cycle for many instructions.
 
 - **Do not put a pipeline on the stack.** Make it global or `static`. Global pipelines have non-zero initial values, so their RAM size is also taken from flash.
-- **Check the stack before using EEG.** A default 8 KB Arduino ESP32 loop task leaves little room for the 256-sample window and is too small for larger ones.
-- **All arithmetic is `double`.** ESP32, ESP32-S3 and Cortex-M4F do it in software. Whether each pipeline keeps up on those chips is not yet measured.
-- **Results match desktop** to within 1e-14 on emulated Cortex-M4F and Cortex-M7, with every R peak at the same sample. `tests/validate_mcu.py` checks this in CI.
+- **Check the stack before using EEG.** A default Arduino ESP32 loop task has 8 KB. In `double`, that leaves little room for the 256-sample window and is too small for larger ones.
+- **Speed on real chips is not yet measured**, in either type.
+- **Results match desktop** to within 1e-14 (`float`: 1e-5) on emulated Cortex-M4F and Cortex-M7, with every R peak at the same sample. `tests/validate_mcu.py` checks this in CI.
 
 ### Have a board?
 
-`examples/board_benchmark` times every pipeline with synthetic input, so no sensor is needed. From the repository root, for an ESP32:
+`examples/board_benchmark` times every pipeline in both types with synthetic input, so no sensor is needed. From the repository root, for an ESP32:
 
 ```bash
 arduino-cli compile --fqbn esp32:esp32:esp32 --build-property "compiler.cpp.extra_flags=-I$PWD/include" --upload --port /dev/ttyUSB0 examples/board_benchmark
