@@ -1,0 +1,175 @@
+#pragma once
+
+#include "biodsp/filters.hpp"
+#include "biodsp/types.hpp"
+#include "biodsp/window.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+
+namespace biodsp {
+
+struct EmgConfig {
+  double fs = 1000.0;
+  double low_hz = 20.0;
+  double high_hz = 450.0;
+  int order = 4;
+  bool enable_notch = true;
+  double notch_hz = 50.0;
+  double notch_q = 30.0;
+  double rms_window_s = 0.100;
+  double threshold = 0.05;
+  double onset_s = 0.050;
+  double offset_s = 0.050;
+  double rail = 5.0;
+  double flatline_eps = 1.0e-6;
+};
+
+struct EmgSample {
+  double filtered = 0.0;
+  double rectified = 0.0;
+  double envelope = 0.0;
+  bool active = false;
+  bool onset = false;
+  bool offset = false;
+  std::uint32_t artifacts = 0;
+  std::int64_t sample_index = -1;
+};
+
+class EmgPipeline {
+ public:
+  static constexpr std::size_t kMaxFsWindow = 2048;
+
+  bool configure(const EmgConfig& cfg) noexcept {
+    if (!(cfg.fs >= 50.0) || !(cfg.fs <= 4000.0)) {
+      ready_ = false;
+      return false;
+    }
+    cfg_ = cfg;
+    double low = cfg.low_hz;
+    double high = cfg.high_hz;
+    if (cfg.fs <= 50.0) {
+      low = 0.05 * cfg.fs;
+    }
+    if (high >= 0.45 * cfg.fs) {
+      high = 0.45 * cfg.fs;
+    }
+    if (low >= high) {
+      low = 0.05 * cfg.fs;
+    }
+    if (!bp_.configure(cfg.fs, low, high, cfg.order)) {
+      ready_ = false;
+      return false;
+    }
+    notch_enabled_ = cfg.enable_notch && cfg.notch_hz < 0.45 * cfg.fs;
+    if (notch_enabled_ && !notch_.configure(cfg.fs, cfg.notch_hz, cfg.notch_q)) {
+      ready_ = false;
+      return false;
+    }
+    rms_len_ = std::max<std::size_t>(1, static_cast<std::size_t>(std::llround(cfg.rms_window_s * cfg.fs)));
+    artifact_window_ = std::max<std::size_t>(8, static_cast<std::size_t>(std::llround(0.5 * cfg.fs)));
+    onset_needed_ = std::max<std::size_t>(1, static_cast<std::size_t>(std::llround(cfg.onset_s * cfg.fs)));
+    offset_needed_ =
+        std::max<std::size_t>(1, static_cast<std::size_t>(std::llround(cfg.offset_s * cfg.fs)));
+    if (rms_len_ > kMaxFsWindow || artifact_window_ > kMaxFsWindow) {
+      ready_ = false;
+      return false;
+    }
+    if (!rms_.configure(rms_len_) || !art_stats_.configure(artifact_window_)) {
+      ready_ = false;
+      return false;
+    }
+    reset();
+    ready_ = true;
+    return true;
+  }
+
+  void reset() noexcept {
+    bp_.reset();
+    notch_.reset();
+    rms_.reset();
+    art_stats_.reset();
+    sample_index_ = -1;
+    active_ = false;
+    above_count_ = 0;
+    below_count_ = 0;
+  }
+
+  EmgSample process(double x) noexcept {
+    EmgSample out{};
+    if (!ready_) {
+      return out;
+    }
+    ++sample_index_;
+    out.sample_index = sample_index_;
+    out.artifacts = artifact_flags(x);
+    double y = finite_or_zero(x);
+    if (notch_enabled_) {
+      y = notch_.process(y);
+    }
+    y = bp_.process(y);
+    out.filtered = y;
+    out.rectified = std::abs(y);
+    rms_.push(out.rectified);
+    out.envelope = rms_.rms();
+
+    out.onset = false;
+    out.offset = false;
+    if (out.envelope >= cfg_.threshold) {
+      ++above_count_;
+      below_count_ = 0;
+      if (!active_ && above_count_ >= onset_needed_) {
+        active_ = true;
+        out.onset = true;
+      }
+    } else {
+      ++below_count_;
+      above_count_ = 0;
+      if (active_ && below_count_ >= offset_needed_) {
+        active_ = false;
+        out.offset = true;
+      }
+    }
+    out.active = active_;
+    return out;
+  }
+
+  [[nodiscard]] bool ready() const noexcept { return ready_; }
+
+ private:
+  std::uint32_t artifact_flags(double x) noexcept {
+    std::uint32_t flags = kArtifactNone;
+    if (!is_finite(x)) {
+      flags |= kArtifactNonFinite;
+      art_stats_.push(0.0);
+      return flags;
+    }
+    if (std::abs(x) >= cfg_.rail) {
+      flags |= kArtifactSaturation;
+    }
+    art_stats_.push(x);
+    if (art_stats_.full() && art_stats_.stddev() <= cfg_.flatline_eps) {
+      flags |= kArtifactFlatline;
+    }
+    return flags;
+  }
+
+  EmgConfig cfg_{};
+  ButterworthBandpass bp_{};
+  NotchFilter notch_{};
+  RuntimeWindowStats<kMaxFsWindow> rms_{};
+  RuntimeWindowStats<kMaxFsWindow> art_stats_{};
+  std::size_t rms_len_ = 1;
+  std::size_t artifact_window_ = 8;
+  std::size_t onset_needed_ = 1;
+  std::size_t offset_needed_ = 1;
+  std::size_t above_count_ = 0;
+  std::size_t below_count_ = 0;
+  std::int64_t sample_index_ = -1;
+  bool active_ = false;
+  bool notch_enabled_ = false;
+  bool ready_ = false;
+};
+
+}  // namespace biodsp

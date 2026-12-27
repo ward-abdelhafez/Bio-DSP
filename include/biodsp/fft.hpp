@@ -1,0 +1,88 @@
+#pragma once
+
+#include <array>
+#include <cmath>
+#include <complex>
+#include <cstddef>
+
+namespace biodsp {
+
+template <std::size_t N>
+class Radix2Fft {
+  static_assert(N >= 2 && (N & (N - 1)) == 0, "FFT size must be a power of two");
+
+ public:
+  using Complex = std::complex<double>;
+
+  Radix2Fft() noexcept { init_tables(); }
+
+  void init_tables() noexcept {
+    std::size_t bits = 0;
+    for (std::size_t t = N; t > 1; t >>= 1) {
+      ++bits;
+    }
+    for (std::size_t i = 0; i < N; ++i) {
+      std::size_t x = i;
+      std::size_t y = 0;
+      for (std::size_t b = 0; b < bits; ++b) {
+        y = (y << 1) | (x & 1u);
+        x >>= 1;
+      }
+      bitrev_[i] = y;
+    }
+    constexpr double kPi = 3.14159265358979323846;
+    for (std::size_t i = 0; i < N / 2; ++i) {
+      const double ang = -2.0 * kPi * static_cast<double>(i) / static_cast<double>(N);
+      twiddle_[i] = Complex(std::cos(ang), std::sin(ang));
+    }
+    for (std::size_t i = 0; i < N; ++i) {
+      hann_[i] = 0.5 * (1.0 - std::cos(2.0 * kPi * static_cast<double>(i) /
+                                      static_cast<double>(N - 1)));
+    }
+  }
+
+  void apply_hann(double* x) const noexcept {
+    for (std::size_t i = 0; i < N; ++i) {
+      x[i] *= hann_[i];
+    }
+  }
+
+  void forward_inplace(Complex* a) const noexcept {
+    for (std::size_t i = 0; i < N; ++i) {
+      const std::size_t j = bitrev_[i];
+      if (j > i) {
+        const Complex tmp = a[i];
+        a[i] = a[j];
+        a[j] = tmp;
+      }
+    }
+    for (std::size_t len = 2; len <= N; len <<= 1) {
+      const std::size_t half = len >> 1;
+      const std::size_t step = N / len;
+      for (std::size_t i = 0; i < N; i += len) {
+        for (std::size_t j = 0; j < half; ++j) {
+          const Complex u = a[i + j];
+          const Complex v = a[i + j + half] * twiddle_[j * step];
+          a[i + j] = u + v;
+          a[i + j + half] = u - v;
+        }
+      }
+    }
+  }
+
+  void forward_real(const double* x, Complex* out) const noexcept {
+    for (std::size_t i = 0; i < N; ++i) {
+      out[i] = Complex(x[i], 0.0);
+    }
+    forward_inplace(out);
+  }
+
+  [[nodiscard]] const std::array<double, N>& hann() const noexcept { return hann_; }
+
+ private:
+  std::array<std::size_t, N> bitrev_{};
+  std::array<Complex, N / 2> twiddle_{};
+  std::array<double, N> hann_{};
+};
+
+}  // namespace biodsp
