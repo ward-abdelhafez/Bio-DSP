@@ -3,44 +3,48 @@
 #include "biodsp/biodsp.hpp"
 
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <new>
 
+#if defined(BIODSP_C_SINGLE_PRECISION)
+using biodsp_c_sample = float;
+#else
+using biodsp_c_sample = double;
+#endif
+
+// on_heap tells *_destroy whether the library or the caller owns the memory.
 struct biodsp_bandpass {
-  biodsp::ButterworthBandpass impl;
+  biodsp::BasicButterworthBandpass<biodsp_c_sample> impl;
+  bool on_heap = false;
 };
 
 struct biodsp_notch {
-  biodsp::NotchFilter impl;
+  biodsp::BasicNotchFilter<biodsp_c_sample> impl;
+  bool on_heap = false;
 };
 
 struct biodsp_artifact {
-  biodsp::RuntimeWindowStats<2048> stats;
+  biodsp::RuntimeWindowStats<2048, biodsp_c_sample> stats;
   double rail = 1.0e6;
   double flatline_eps = 1.0e-9;
+  bool on_heap = false;
 };
 
 struct biodsp_ecg {
-  biodsp::EcgPipeline impl;
+  biodsp::BasicEcgPipeline<biodsp_c_sample> impl;
+  bool on_heap = false;
 };
 
 struct biodsp_emg {
-  biodsp::EmgPipeline impl;
+  biodsp::BasicEmgPipeline<biodsp_c_sample> impl;
+  bool on_heap = false;
 };
 
+// The pipeline for one window size follows in EegHandle<window>.
 struct biodsp_eeg {
   int window = 0;
-  biodsp::EegPipeline<128>* p128 = nullptr;
-  biodsp::EegPipeline<256>* p256 = nullptr;
-  biodsp::EegPipeline<512>* p512 = nullptr;
-  biodsp::EegPipeline<1024>* p1024 = nullptr;
-
-  ~biodsp_eeg() {
-    delete p128;
-    delete p256;
-    delete p512;
-    delete p1024;
-  }
+  bool on_heap = false;
 };
 
 namespace {
@@ -77,36 +81,114 @@ biodsp::EmgConfig to_emg(const biodsp_emg_config& c) {
   return cfg;
 }
 
-biodsp_status eeg_configure(biodsp_eeg* h, const biodsp::EegConfig& cfg, int window) {
-  h->window = window;
-  switch (window) {
-    case 128:
-      h->p128 = new (std::nothrow) biodsp::EegPipeline<128>();
-      if (h->p128 == nullptr) return BIODSP_ERR_NOMEM;
-      return h->p128->configure(cfg) ? BIODSP_OK : BIODSP_ERR_INVALID_ARG;
-    case 256:
-      h->p256 = new (std::nothrow) biodsp::EegPipeline<256>();
-      if (h->p256 == nullptr) return BIODSP_ERR_NOMEM;
-      return h->p256->configure(cfg) ? BIODSP_OK : BIODSP_ERR_INVALID_ARG;
-    case 512:
-      h->p512 = new (std::nothrow) biodsp::EegPipeline<512>();
-      if (h->p512 == nullptr) return BIODSP_ERR_NOMEM;
-      return h->p512->configure(cfg) ? BIODSP_OK : BIODSP_ERR_INVALID_ARG;
-    case 1024:
-      h->p1024 = new (std::nothrow) biodsp::EegPipeline<1024>();
-      if (h->p1024 == nullptr) return BIODSP_ERR_NOMEM;
-      return h->p1024->configure(cfg) ? BIODSP_OK : BIODSP_ERR_INVALID_ARG;
-    default:
-      return BIODSP_ERR_INVALID_ARG;
+template <std::size_t Window>
+struct EegHandle : biodsp_eeg {
+  biodsp::EegPipeline<Window, biodsp_c_sample> impl;
+};
+
+// Calls f(handle) with the type that matches h->window.
+template <typename F>
+biodsp_status with_eeg(biodsp_eeg* h, F f) {
+  switch (h->window) {
+    case 128: return f(static_cast<EegHandle<128>*>(h));
+    case 256: return f(static_cast<EegHandle<256>*>(h));
+    case 512: return f(static_cast<EegHandle<512>*>(h));
+    case 1024: return f(static_cast<EegHandle<1024>*>(h));
+    default: return BIODSP_ERR_NOT_READY;
   }
 }
+
+// Where a handle lives: caller memory, or the heap for the plain *_create calls.
+struct Memory {
+  void* data = nullptr;
+  std::size_t size = 0;
+  bool heap = false;
+};
+
+#if !defined(BIODSP_C_NO_HEAP)
+constexpr Memory kHeap{nullptr, 0, true};
+#endif
+
+template <typename Handle>
+void destroy(Handle* h) {
+  if (h == nullptr) {
+    return;
+  }
+#if !defined(BIODSP_C_NO_HEAP)
+  if (h->on_heap) {
+    delete h;
+    return;
+  }
+#endif
+  h->~Handle();
+}
+
+template <typename Handle>
+biodsp_status construct(Handle*& h, const Memory& mem) {
+  h = nullptr;
+  if (mem.heap) {
+#if !defined(BIODSP_C_NO_HEAP)
+    h = new (std::nothrow) Handle();
+#endif
+    if (h == nullptr) {
+      return BIODSP_ERR_NOMEM;
+    }
+  } else {
+    if (mem.data == nullptr || reinterpret_cast<std::uintptr_t>(mem.data) % alignof(Handle) != 0) {
+      return BIODSP_ERR_INVALID_ARG;
+    }
+    if (mem.size < sizeof(Handle)) {
+      return BIODSP_ERR_NOMEM;
+    }
+    h = new (mem.data) Handle();
+  }
+  h->on_heap = mem.heap;
+  return BIODSP_OK;
+}
+
+// Constructs a handle, runs configure(handle), and publishes it only on success.
+template <typename Handle, typename Public, typename F>
+biodsp_status create(Public** out, const Memory& mem, F configure) {
+  Handle* h = nullptr;
+  const biodsp_status st = construct(h, mem);
+  if (st != BIODSP_OK) {
+    return st;
+  }
+  if (!configure(*h)) {
+    destroy(h);
+    return BIODSP_ERR_INVALID_ARG;
+  }
+  *out = h;
+  return BIODSP_OK;
+}
+
+// Converts an input sample. Values the double check rejects must stay rejected:
+// rounding could bring them back into range, or the cast could overflow.
+biodsp_c_sample to_sample(double x) {
+#if defined(BIODSP_C_SINGLE_PRECISION)
+  return biodsp::is_usable(x) ? static_cast<float>(x) : 1.0e30f;
+#else
+  return x;
+#endif
+}
+
+// The header's storage sizes must hold the real objects on every platform.
+static_assert(sizeof(biodsp_bandpass) <= BIODSP_BANDPASS_STORAGE_SIZE);
+static_assert(sizeof(biodsp_notch) <= BIODSP_NOTCH_STORAGE_SIZE);
+static_assert(sizeof(biodsp_artifact) <= BIODSP_ARTIFACT_STORAGE_SIZE);
+static_assert(sizeof(biodsp_ecg) <= BIODSP_ECG_STORAGE_SIZE);
+static_assert(sizeof(biodsp_emg) <= BIODSP_EMG_STORAGE_SIZE);
+static_assert(sizeof(EegHandle<128>) <= BIODSP_EEG_STORAGE_SIZE(128));
+static_assert(sizeof(EegHandle<256>) <= BIODSP_EEG_STORAGE_SIZE(256));
+static_assert(sizeof(EegHandle<512>) <= BIODSP_EEG_STORAGE_SIZE(512));
+static_assert(sizeof(EegHandle<1024>) <= BIODSP_EEG_STORAGE_SIZE(1024));
 
 template <typename T>
 bool field_fits(size_t struct_size, size_t offset) {
   return struct_size >= offset + sizeof(T);
 }
 
-void fill_eeg(const biodsp::EegSample& s, biodsp_eeg_sample* out) {
+void fill_eeg(const biodsp::BasicEegSample<biodsp_c_sample>& s, biodsp_eeg_sample* out) {
   out->delta_abs = s.bands.delta_abs;
   out->theta_abs = s.bands.theta_abs;
   out->alpha_abs = s.bands.alpha_abs;
@@ -122,31 +204,132 @@ void fill_eeg(const biodsp::EegSample& s, biodsp_eeg_sample* out) {
   out->sample_index = s.sample_index;
 }
 
+biodsp_status bandpass_create(const Memory& mem, biodsp_bandpass** out, double fs, double low_hz, double high_hz, int order) {
+  if (out == nullptr) {
+    return BIODSP_ERR_INVALID_ARG;
+  }
+  *out = nullptr;
+  return create<biodsp_bandpass>(out, mem, [&](biodsp_bandpass& h) {
+    return h.impl.configure(fs, low_hz, high_hz, order);
+  });
+}
+
+biodsp_status notch_create(const Memory& mem, biodsp_notch** out, double fs, double f0_hz, double q) {
+  if (out == nullptr) {
+    return BIODSP_ERR_INVALID_ARG;
+  }
+  *out = nullptr;
+  return create<biodsp_notch>(out, mem, [&](biodsp_notch& h) {
+    return h.impl.configure(fs, f0_hz, q);
+  });
+}
+
+biodsp_status artifact_create(const Memory& mem, biodsp_artifact** out, size_t window, double rail, double flatline_eps) {
+  if (out == nullptr) {
+    return BIODSP_ERR_INVALID_ARG;
+  }
+  *out = nullptr;
+  if (window < 8 || window > 2048 || !biodsp::is_usable_config(rail) ||
+      !biodsp::is_usable_config(flatline_eps) || !(rail > 0.0) || !(flatline_eps >= 0.0)) {
+    return BIODSP_ERR_INVALID_ARG;
+  }
+  return create<biodsp_artifact>(out, mem, [&](biodsp_artifact& h) {
+    h.rail = rail;
+    h.flatline_eps = flatline_eps;
+    return h.stats.configure(window);
+  });
+}
+
+// Copies the caller's config over the defaults, so a shorter v1.0 struct still works.
+template <typename Config>
+bool load_config(Config& full, const Config* cfg, size_t min_size,
+                 biodsp_status (*init)(Config*, size_t)) {
+  if (cfg == nullptr || cfg->struct_size < min_size || init(&full, sizeof(full)) != BIODSP_OK) {
+    return false;
+  }
+  std::memcpy(&full, cfg, cfg->struct_size < sizeof(full) ? cfg->struct_size : sizeof(full));
+  full.struct_size = sizeof(full);
+  return true;
+}
+
+biodsp_status ecg_create(const Memory& mem, biodsp_ecg** out, const biodsp_ecg_config* cfg) {
+  if (out == nullptr) {
+    return BIODSP_ERR_INVALID_ARG;
+  }
+  *out = nullptr;
+  biodsp_ecg_config full;
+  if (!load_config(full, cfg, BIODSP_ECG_CONFIG_V1_0_SIZE, biodsp_ecg_config_init)) {
+    return BIODSP_ERR_INVALID_ARG;
+  }
+  return create<biodsp_ecg>(out, mem, [&](biodsp_ecg& h) {
+    return h.impl.configure(to_ecg(full));
+  });
+}
+
+biodsp_status emg_create(const Memory& mem, biodsp_emg** out, const biodsp_emg_config* cfg) {
+  if (out == nullptr) {
+    return BIODSP_ERR_INVALID_ARG;
+  }
+  *out = nullptr;
+  biodsp_emg_config full;
+  if (!load_config(full, cfg, BIODSP_EMG_CONFIG_V1_0_SIZE, biodsp_emg_config_init)) {
+    return BIODSP_ERR_INVALID_ARG;
+  }
+  return create<biodsp_emg>(out, mem, [&](biodsp_emg& h) {
+    return h.impl.configure(to_emg(full));
+  });
+}
+
+template <std::size_t Window>
+biodsp_status eeg_create_window(const Memory& mem, biodsp_eeg** out, const biodsp::EegConfig& cfg) {
+  return create<EegHandle<Window>>(out, mem, [&](EegHandle<Window>& h) {
+    h.window = static_cast<int>(Window);
+    return h.impl.configure(cfg);
+  });
+}
+
+biodsp_status eeg_create(const Memory& mem, biodsp_eeg** out, const biodsp_eeg_config* cfg) {
+  if (out == nullptr) {
+    return BIODSP_ERR_INVALID_ARG;
+  }
+  *out = nullptr;
+  biodsp_eeg_config full;
+  if (!load_config(full, cfg, BIODSP_EEG_CONFIG_V1_0_SIZE, biodsp_eeg_config_init) || full.hop < 0) {
+    return BIODSP_ERR_INVALID_ARG;
+  }
+  biodsp::EegConfig ecfg;
+  ecfg.fs = full.fs;
+  ecfg.hop = static_cast<std::size_t>(full.hop);
+  ecfg.rail = full.rail;
+  ecfg.flatline_eps = full.flatline_eps;
+  switch (full.window) {
+    case 128: return eeg_create_window<128>(mem, out, ecfg);
+    case 256: return eeg_create_window<256>(mem, out, ecfg);
+    case 512: return eeg_create_window<512>(mem, out, ecfg);
+    case 1024: return eeg_create_window<1024>(mem, out, ecfg);
+    default: return BIODSP_ERR_INVALID_ARG;
+  }
+}
+
 }  // namespace
 
 extern "C" {
 
 const char* biodsp_version(void) { return biodsp::version(); }
 
-biodsp_status biodsp_bandpass_create(biodsp_bandpass** out, double fs, double low_hz, double high_hz,
-                                     int order) {
-  if (out == nullptr) {
-    return BIODSP_ERR_INVALID_ARG;
-  }
-  *out = nullptr;
-  auto* h = new (std::nothrow) biodsp_bandpass();
-  if (h == nullptr) {
-    return BIODSP_ERR_NOMEM;
-  }
-  if (!h->impl.configure(fs, low_hz, high_hz, order)) {
-    delete h;
-    return BIODSP_ERR_INVALID_ARG;
-  }
-  *out = h;
-  return BIODSP_OK;
+size_t biodsp_bandpass_size(void) { return sizeof(biodsp_bandpass); }
+
+biodsp_status biodsp_bandpass_create_in(biodsp_bandpass** out, void* mem, size_t mem_size, double fs, double low_hz, double high_hz, int order) {
+  return bandpass_create({mem, mem_size, false}, out, fs, low_hz, high_hz, order);
 }
 
-void biodsp_bandpass_destroy(biodsp_bandpass* h) { delete h; }
+#if !defined(BIODSP_C_NO_HEAP)
+biodsp_status biodsp_bandpass_create(biodsp_bandpass** out, double fs, double low_hz, double high_hz, int order) {
+  return bandpass_create(kHeap, out, fs, low_hz, high_hz, order);
+}
+#endif
+
+void biodsp_bandpass_destroy(biodsp_bandpass* h) { destroy(h); }
 
 biodsp_status biodsp_bandpass_reset(biodsp_bandpass* h) {
   if (h == nullptr) {
@@ -160,7 +343,7 @@ double biodsp_bandpass_process(biodsp_bandpass* h, double x) {
   if (h == nullptr) {
     return 0.0;
   }
-  return h->impl.process(x);
+  return static_cast<double>(h->impl.process(to_sample(x)));
 }
 
 biodsp_status biodsp_bandpass_process_block(biodsp_bandpass* h, const double* in, double* out,
@@ -169,29 +352,24 @@ biodsp_status biodsp_bandpass_process_block(biodsp_bandpass* h, const double* in
     return BIODSP_ERR_INVALID_ARG;
   }
   for (size_t i = 0; i < n; ++i) {
-    out[i] = h->impl.process(in[i]);
+    out[i] = static_cast<double>(h->impl.process(to_sample(in[i])));
   }
   return BIODSP_OK;
 }
 
+size_t biodsp_notch_size(void) { return sizeof(biodsp_notch); }
+
+biodsp_status biodsp_notch_create_in(biodsp_notch** out, void* mem, size_t mem_size, double fs, double f0_hz, double q) {
+  return notch_create({mem, mem_size, false}, out, fs, f0_hz, q);
+}
+
+#if !defined(BIODSP_C_NO_HEAP)
 biodsp_status biodsp_notch_create(biodsp_notch** out, double fs, double f0_hz, double q) {
-  if (out == nullptr) {
-    return BIODSP_ERR_INVALID_ARG;
-  }
-  *out = nullptr;
-  auto* h = new (std::nothrow) biodsp_notch();
-  if (h == nullptr) {
-    return BIODSP_ERR_NOMEM;
-  }
-  if (!h->impl.configure(fs, f0_hz, q)) {
-    delete h;
-    return BIODSP_ERR_INVALID_ARG;
-  }
-  *out = h;
-  return BIODSP_OK;
+  return notch_create(kHeap, out, fs, f0_hz, q);
 }
+#endif
 
-void biodsp_notch_destroy(biodsp_notch* h) { delete h; }
+void biodsp_notch_destroy(biodsp_notch* h) { destroy(h); }
 
 biodsp_status biodsp_notch_reset(biodsp_notch* h) {
   if (h == nullptr) {
@@ -205,7 +383,7 @@ double biodsp_notch_process(biodsp_notch* h, double x) {
   if (h == nullptr) {
     return 0.0;
   }
-  return h->impl.process(x);
+  return static_cast<double>(h->impl.process(to_sample(x)));
 }
 
 biodsp_status biodsp_notch_process_block(biodsp_notch* h, const double* in, double* out, size_t n) {
@@ -213,36 +391,24 @@ biodsp_status biodsp_notch_process_block(biodsp_notch* h, const double* in, doub
     return BIODSP_ERR_INVALID_ARG;
   }
   for (size_t i = 0; i < n; ++i) {
-    out[i] = h->impl.process(in[i]);
+    out[i] = static_cast<double>(h->impl.process(to_sample(in[i])));
   }
   return BIODSP_OK;
 }
 
-biodsp_status biodsp_artifact_create(biodsp_artifact** out, size_t window, double rail,
-                                     double flatline_eps) {
-  if (out == nullptr) {
-    return BIODSP_ERR_INVALID_ARG;
-  }
-  *out = nullptr;
-  if (window < 8 || window > 2048 || !biodsp::is_usable_config(rail) ||
-      !biodsp::is_usable_config(flatline_eps) || !(rail > 0.0) || !(flatline_eps >= 0.0)) {
-    return BIODSP_ERR_INVALID_ARG;
-  }
-  auto* h = new (std::nothrow) biodsp_artifact();
-  if (h == nullptr) {
-    return BIODSP_ERR_NOMEM;
-  }
-  if (!h->stats.configure(window)) {
-    delete h;
-    return BIODSP_ERR_INVALID_ARG;
-  }
-  h->rail = rail;
-  h->flatline_eps = flatline_eps;
-  *out = h;
-  return BIODSP_OK;
+size_t biodsp_artifact_size(void) { return sizeof(biodsp_artifact); }
+
+biodsp_status biodsp_artifact_create_in(biodsp_artifact** out, void* mem, size_t mem_size, size_t window, double rail, double flatline_eps) {
+  return artifact_create({mem, mem_size, false}, out, window, rail, flatline_eps);
 }
 
-void biodsp_artifact_destroy(biodsp_artifact* h) { delete h; }
+#if !defined(BIODSP_C_NO_HEAP)
+biodsp_status biodsp_artifact_create(biodsp_artifact** out, size_t window, double rail, double flatline_eps) {
+  return artifact_create(kHeap, out, window, rail, flatline_eps);
+}
+#endif
+
+void biodsp_artifact_destroy(biodsp_artifact* h) { destroy(h); }
 
 biodsp_status biodsp_artifact_reset(biodsp_artifact* h) {
   if (h == nullptr) {
@@ -258,13 +424,13 @@ uint32_t biodsp_artifact_process(biodsp_artifact* h, double x) {
   }
   uint32_t flags = 0;
   if (!biodsp::is_usable(x)) {
-    h->stats.push(0.0);
+    h->stats.push(biodsp_c_sample(0));
     return biodsp::kArtifactNonFinite;
   }
   if (x >= h->rail || x <= -h->rail) {
     flags |= biodsp::kArtifactSaturation;
   }
-  h->stats.push(x);
+  h->stats.push(to_sample(x));
   if (h->stats.full() && h->stats.stddev() <= h->flatline_eps) {
     flags |= biodsp::kArtifactFlatline;
   }
@@ -295,31 +461,16 @@ biodsp_status biodsp_ecg_config_init(biodsp_ecg_config* cfg, size_t struct_size)
   return BIODSP_OK;
 }
 
+size_t biodsp_ecg_size(void) { return sizeof(biodsp_ecg); }
+
+biodsp_status biodsp_ecg_create_in(biodsp_ecg** out, void* mem, size_t mem_size,
+                                   const biodsp_ecg_config* cfg) {
+  return ecg_create({mem, mem_size, false}, out, cfg);
+}
+
+#if !defined(BIODSP_C_NO_HEAP)
 biodsp_status biodsp_ecg_create_with_config(biodsp_ecg** out, const biodsp_ecg_config* cfg) {
-  if (out == nullptr) {
-    return BIODSP_ERR_INVALID_ARG;
-  }
-  *out = nullptr;
-  if (cfg == nullptr || cfg->struct_size < BIODSP_ECG_CONFIG_V1_0_SIZE) {
-    return BIODSP_ERR_INVALID_ARG;
-  }
-  biodsp_ecg_config full;
-  if (biodsp_ecg_config_init(&full, sizeof(full)) != BIODSP_OK) {
-    return BIODSP_ERR_INVALID_ARG;
-  }
-  const size_t n = cfg->struct_size < sizeof(full) ? cfg->struct_size : sizeof(full);
-  std::memcpy(&full, cfg, n);
-  full.struct_size = sizeof(full);
-  auto* h = new (std::nothrow) biodsp_ecg();
-  if (h == nullptr) {
-    return BIODSP_ERR_NOMEM;
-  }
-  if (!h->impl.configure(to_ecg(full))) {
-    delete h;
-    return BIODSP_ERR_INVALID_ARG;
-  }
-  *out = h;
-  return BIODSP_OK;
+  return ecg_create(kHeap, out, cfg);
 }
 
 biodsp_status biodsp_ecg_create(biodsp_ecg** out, double fs, int enable_notch, double notch_hz) {
@@ -332,8 +483,9 @@ biodsp_status biodsp_ecg_create(biodsp_ecg** out, double fs, int enable_notch, d
   cfg.notch_hz = notch_hz;
   return biodsp_ecg_create_with_config(out, &cfg);
 }
+#endif
 
-void biodsp_ecg_destroy(biodsp_ecg* h) { delete h; }
+void biodsp_ecg_destroy(biodsp_ecg* h) { destroy(h); }
 
 biodsp_status biodsp_ecg_reset(biodsp_ecg* h) {
   if (h == nullptr) {
@@ -347,7 +499,7 @@ biodsp_status biodsp_ecg_process(biodsp_ecg* h, double x, biodsp_ecg_sample* out
   if (h == nullptr || out == nullptr) {
     return BIODSP_ERR_INVALID_ARG;
   }
-  const biodsp::EcgSample s = h->impl.process(x);
+  const auto s = h->impl.process(to_sample(x));
   out->filtered = s.filtered;
   out->integrated = s.integrated;
   out->r_peak = s.r_peak ? 1 : 0;
@@ -392,31 +544,16 @@ biodsp_status biodsp_emg_config_init(biodsp_emg_config* cfg, size_t struct_size)
   return BIODSP_OK;
 }
 
+size_t biodsp_emg_size(void) { return sizeof(biodsp_emg); }
+
+biodsp_status biodsp_emg_create_in(biodsp_emg** out, void* mem, size_t mem_size,
+                                   const biodsp_emg_config* cfg) {
+  return emg_create({mem, mem_size, false}, out, cfg);
+}
+
+#if !defined(BIODSP_C_NO_HEAP)
 biodsp_status biodsp_emg_create_with_config(biodsp_emg** out, const biodsp_emg_config* cfg) {
-  if (out == nullptr) {
-    return BIODSP_ERR_INVALID_ARG;
-  }
-  *out = nullptr;
-  if (cfg == nullptr || cfg->struct_size < BIODSP_EMG_CONFIG_V1_0_SIZE) {
-    return BIODSP_ERR_INVALID_ARG;
-  }
-  biodsp_emg_config full;
-  if (biodsp_emg_config_init(&full, sizeof(full)) != BIODSP_OK) {
-    return BIODSP_ERR_INVALID_ARG;
-  }
-  const size_t n = cfg->struct_size < sizeof(full) ? cfg->struct_size : sizeof(full);
-  std::memcpy(&full, cfg, n);
-  full.struct_size = sizeof(full);
-  auto* h = new (std::nothrow) biodsp_emg();
-  if (h == nullptr) {
-    return BIODSP_ERR_NOMEM;
-  }
-  if (!h->impl.configure(to_emg(full))) {
-    delete h;
-    return BIODSP_ERR_INVALID_ARG;
-  }
-  *out = h;
-  return BIODSP_OK;
+  return emg_create(kHeap, out, cfg);
 }
 
 biodsp_status biodsp_emg_create(biodsp_emg** out, double fs, double threshold, int enable_notch,
@@ -431,8 +568,9 @@ biodsp_status biodsp_emg_create(biodsp_emg** out, double fs, double threshold, i
   cfg.notch_hz = notch_hz;
   return biodsp_emg_create_with_config(out, &cfg);
 }
+#endif
 
-void biodsp_emg_destroy(biodsp_emg* h) { delete h; }
+void biodsp_emg_destroy(biodsp_emg* h) { destroy(h); }
 
 biodsp_status biodsp_emg_reset(biodsp_emg* h) {
   if (h == nullptr) {
@@ -446,7 +584,7 @@ biodsp_status biodsp_emg_process(biodsp_emg* h, double x, biodsp_emg_sample* out
   if (h == nullptr || out == nullptr) {
     return BIODSP_ERR_INVALID_ARG;
   }
-  const biodsp::EmgSample s = h->impl.process(x);
+  const auto s = h->impl.process(to_sample(x));
   out->filtered = s.filtered;
   out->rectified = s.rectified;
   out->envelope = s.envelope;
@@ -480,40 +618,24 @@ biodsp_status biodsp_eeg_config_init(biodsp_eeg_config* cfg, size_t struct_size)
   return BIODSP_OK;
 }
 
+size_t biodsp_eeg_size(int window) {
+  switch (window) {
+    case 128: return sizeof(EegHandle<128>);
+    case 256: return sizeof(EegHandle<256>);
+    case 512: return sizeof(EegHandle<512>);
+    case 1024: return sizeof(EegHandle<1024>);
+    default: return 0;
+  }
+}
+
+biodsp_status biodsp_eeg_create_in(biodsp_eeg** out, void* mem, size_t mem_size,
+                                   const biodsp_eeg_config* cfg) {
+  return eeg_create({mem, mem_size, false}, out, cfg);
+}
+
+#if !defined(BIODSP_C_NO_HEAP)
 biodsp_status biodsp_eeg_create_with_config(biodsp_eeg** out, const biodsp_eeg_config* cfg) {
-  if (out == nullptr) {
-    return BIODSP_ERR_INVALID_ARG;
-  }
-  *out = nullptr;
-  if (cfg == nullptr || cfg->struct_size < BIODSP_EEG_CONFIG_V1_0_SIZE) {
-    return BIODSP_ERR_INVALID_ARG;
-  }
-  biodsp_eeg_config full;
-  if (biodsp_eeg_config_init(&full, sizeof(full)) != BIODSP_OK) {
-    return BIODSP_ERR_INVALID_ARG;
-  }
-  const size_t n = cfg->struct_size < sizeof(full) ? cfg->struct_size : sizeof(full);
-  std::memcpy(&full, cfg, n);
-  full.struct_size = sizeof(full);
-  if (full.hop < 0) {
-    return BIODSP_ERR_INVALID_ARG;
-  }
-  auto* h = new (std::nothrow) biodsp_eeg();
-  if (h == nullptr) {
-    return BIODSP_ERR_NOMEM;
-  }
-  biodsp::EegConfig ecfg;
-  ecfg.fs = full.fs;
-  ecfg.hop = full.hop > 0 ? static_cast<std::size_t>(full.hop) : 0;
-  ecfg.rail = full.rail;
-  ecfg.flatline_eps = full.flatline_eps;
-  const biodsp_status st = eeg_configure(h, ecfg, full.window);
-  if (st != BIODSP_OK) {
-    delete h;
-    return st;
-  }
-  *out = h;
-  return BIODSP_OK;
+  return eeg_create(kHeap, out, cfg);
 }
 
 biodsp_status biodsp_eeg_create(biodsp_eeg** out, double fs, int window, int hop) {
@@ -526,63 +648,35 @@ biodsp_status biodsp_eeg_create(biodsp_eeg** out, double fs, int window, int hop
   cfg.hop = hop;
   return biodsp_eeg_create_with_config(out, &cfg);
 }
+#endif
 
-void biodsp_eeg_destroy(biodsp_eeg* h) { delete h; }
+void biodsp_eeg_destroy(biodsp_eeg* h) {
+  if (h != nullptr) {
+    (void)with_eeg(h, [](auto* e) {
+      destroy(e);
+      return BIODSP_OK;
+    });
+  }
+}
 
 biodsp_status biodsp_eeg_reset(biodsp_eeg* h) {
   if (h == nullptr) {
     return BIODSP_ERR_INVALID_ARG;
   }
-  switch (h->window) {
-    case 128:
-      if (h->p128 == nullptr) return BIODSP_ERR_NOT_READY;
-      h->p128->reset();
-      break;
-    case 256:
-      if (h->p256 == nullptr) return BIODSP_ERR_NOT_READY;
-      h->p256->reset();
-      break;
-    case 512:
-      if (h->p512 == nullptr) return BIODSP_ERR_NOT_READY;
-      h->p512->reset();
-      break;
-    case 1024:
-      if (h->p1024 == nullptr) return BIODSP_ERR_NOT_READY;
-      h->p1024->reset();
-      break;
-    default:
-      return BIODSP_ERR_NOT_READY;
-  }
-  return BIODSP_OK;
+  return with_eeg(h, [](auto* e) {
+    e->impl.reset();
+    return BIODSP_OK;
+  });
 }
 
 biodsp_status biodsp_eeg_process(biodsp_eeg* h, double x, biodsp_eeg_sample* out) {
   if (h == nullptr || out == nullptr) {
     return BIODSP_ERR_INVALID_ARG;
   }
-  biodsp::EegSample s{};
-  switch (h->window) {
-    case 128:
-      if (h->p128 == nullptr) return BIODSP_ERR_NOT_READY;
-      s = h->p128->process(x);
-      break;
-    case 256:
-      if (h->p256 == nullptr) return BIODSP_ERR_NOT_READY;
-      s = h->p256->process(x);
-      break;
-    case 512:
-      if (h->p512 == nullptr) return BIODSP_ERR_NOT_READY;
-      s = h->p512->process(x);
-      break;
-    case 1024:
-      if (h->p1024 == nullptr) return BIODSP_ERR_NOT_READY;
-      s = h->p1024->process(x);
-      break;
-    default:
-      return BIODSP_ERR_NOT_READY;
-  }
-  fill_eeg(s, out);
-  return BIODSP_OK;
+  return with_eeg(h, [&](auto* e) {
+    fill_eeg(e->impl.process(to_sample(x)), out);
+    return BIODSP_OK;
+  });
 }
 
 }  // extern "C"

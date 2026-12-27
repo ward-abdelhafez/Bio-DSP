@@ -13,7 +13,7 @@ v1 pipelines: ECG (Pan-Tompkins + HR/HRV), EMG (envelope + onset), EEG (sliding 
 ```
 include/biodsp/     Header-only C++20 core (hot path lives here)
 include/biodsp/biodsp_c.h
-src/biodsp_c.cpp    C99 opaque-handle wrappers (allocation allowed only at create/destroy)
+src/biodsp_c.cpp    C99 opaque-handle wrappers (allocation allowed only in *_create/destroy)
 apps/biodsp_cli.cpp Streaming CLI
 tests/              Unit tests, zero-allocation test, tests/validate_*.py
 tests/mcu/          Bare-metal Cortex-M startup, parity and code-size programs for QEMU
@@ -41,7 +41,7 @@ These are **hard invariants**. A PR that violates them is not mergeable.
 6. The default sample type is IEEE-754 `double`; SciPy tolerances assume it. Streaming classes are templates that also accept `float`. Keep the unsuffixed names `double`, write constants as `T(...)`, and compile with `-Wdouble-promotion`: the only `double` arithmetic allowed per sample in a `float` pipeline is the window sums in `window.hpp`.
 7. Guard every sample with `is_usable()` / `usable_or_zero()`, not `std::isfinite` (which `-ffast-math` removes): NaN, Inf and corrupt huge values must not poison IIR state. Replace non-finite input with `0` after raising the artifact flag, or skip the IIR update and emit `0`. Follow `SPEC.md`.
 8. The dedicated test `biodsp_zero_alloc` overrides global `operator new` and asserts **zero** allocations across streaming loops. If you add a pipeline, extend that test.
-9. C API `*_create` / `*_destroy` may allocate. C `*_process` must not.
+9. C API `*_create` / `*_destroy` may allocate. C `*_create_in` and `*_process` must not. If a handle outgrows its `BIODSP_*_STORAGE_SIZE`, raise the constant in both precisions.
 10. No hidden global mutable DSP state. Each filter/pipeline instance is independent.
 
 ## Build, test, sanitizer commands

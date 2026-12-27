@@ -32,8 +32,8 @@ void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 void operator delete(void* p, const std::nothrow_t&) noexcept { std::free(p); }
 
 int main() {
-  // First nothrow new allocates the handle; the second allocates the pipeline.
-  g_fail_after = 1;
+  // Handle and pipeline are one allocation.
+  g_fail_after = 0;
   g_new_calls = 0;
   biodsp_eeg* eeg = nullptr;
   const biodsp_status st = biodsp_eeg_create(&eeg, 256.0, 128, 64);
