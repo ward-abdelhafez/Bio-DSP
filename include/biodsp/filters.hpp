@@ -11,7 +11,9 @@ class ButterworthBandpass {
   bool configure(double fs, double low_hz, double high_hz, int order = 4) noexcept {
     SosCascade sos{};
     if (!design_butterworth_bandpass(fs, low_hz, high_hz, order, sos)) {
+      // A failed reconfigure must not keep the previous cascade.
       ready_ = false;
+      filter_.reset();
       return false;
     }
     fs_ = fs;
@@ -27,6 +29,9 @@ class ButterworthBandpass {
 
   [[nodiscard]] double process(double x) noexcept {
     const double xin = usable_or_zero(x);
+    if (!ready_) {
+      return xin;
+    }
     return filter_.process(xin);
   }
 

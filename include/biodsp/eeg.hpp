@@ -47,7 +47,8 @@ class EegPipeline {
   static constexpr std::size_t kWindow = Window;
 
   bool configure(const EegConfig& cfg) noexcept {
-    if (!(cfg.fs > 0.0)) {
+    if (!is_usable_config(cfg.fs) || !is_usable_config(cfg.rail) || !is_usable_config(cfg.flatline_eps) ||
+        !(cfg.fs > 0.0) || !(cfg.rail > 0.0) || !(cfg.flatline_eps >= 0.0)) {
       ready_ = false;
       return false;
     }

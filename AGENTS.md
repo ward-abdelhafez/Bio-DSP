@@ -49,6 +49,7 @@ These are **hard invariants**. A PR that violates them is not mergeable.
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBIODSP_WARNINGS_AS_ERRORS=ON
 cmake --build build -j
 ctest --test-dir build --output-on-failure
+# Includes the C99 ABI executable `biodsp_c99`.
 
 # ASan + UBSan
 cmake -S . -B build-san -DCMAKE_BUILD_TYPE=Debug -DBIODSP_SANITIZE=ON -DBIODSP_WARNINGS_AS_ERRORS=ON

@@ -222,7 +222,8 @@ inline bool zpk_to_sos(Cplx* zeros, int z_count, Cplx* poles, int p_count, doubl
 inline bool design_butterworth_bandpass(double fs, double low_hz, double high_hz, int order,
                                         SosCascade& out) noexcept {
   out = SosCascade{};
-  if (!(fs > 0.0) || !(low_hz > 0.0) || !(high_hz > low_hz) || !(high_hz < 0.5 * fs) || order < 1 ||
+  if (!is_usable_config(fs) || !is_usable_config(low_hz) || !is_usable_config(high_hz) ||
+      !(fs > 0.0) || !(low_hz > 0.0) || !(high_hz > low_hz) || !(high_hz < 0.5 * fs) || order < 1 ||
       order > kMaxSosSections) {
     return false;
   }
@@ -251,7 +252,8 @@ inline bool design_butterworth_bandpass(double fs, double low_hz, double high_hz
 
 inline bool design_notch(double fs, double f0_hz, double q, BiquadCoeffs& out) noexcept {
   out = BiquadCoeffs{};
-  if (!(fs > 0.0) || !(f0_hz > 0.0) || !(f0_hz < 0.5 * fs) || !(q > 0.0)) {
+  if (!is_usable_config(fs) || !is_usable_config(f0_hz) || !is_usable_config(q) || !(fs > 0.0) ||
+      !(f0_hz > 0.0) || !(f0_hz < 0.5 * fs) || !(q > 0.0)) {
     return false;
   }
   double w0 = 2.0 * f0_hz / fs;
