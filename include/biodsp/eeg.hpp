@@ -27,6 +27,55 @@ struct BasicEegBandPowers {
 };
 using EegBandPowers = BasicEegBandPowers<double>;
 
+// Which FFT bins belong to each band: [0.5, 4), [4, 8), [8, 13), [13, 30), [30, 45] Hz.
+class EegBandBins {
+ public:
+  void configure(double fs, std::size_t window) noexcept {
+    constexpr double kEdges[kBands + 1] = {0.5, 4.0, 8.0, 13.0, 30.0, 45.0};
+    const double df = fs / static_cast<double>(window);
+    std::size_t k = 0;
+    for (std::size_t b = 0; b <= kBands; ++b) {
+      const auto below = [&](double f) { return b == kBands ? f <= kEdges[b] : f < kEdges[b]; };
+      while (k <= window / 2 && below(static_cast<double>(k) * df)) {
+        ++k;
+      }
+      first_[b] = static_cast<std::uint16_t>(k);
+    }
+  }
+
+  // power(k) is |X[k]|^2 of bin k.
+  template <typename T, typename Power>
+  [[nodiscard]] BasicEegBandPowers<T> powers(Power power) const noexcept {
+    T abs[kBands] = {};
+    T total = T(0);
+    for (std::size_t b = 0; b < kBands; ++b) {
+      for (std::size_t k = first_[b]; k < first_[b + 1]; ++k) {
+        const T p = power(k);
+        abs[b] += p;
+        total += p;
+      }
+    }
+    BasicEegBandPowers<T> out{};
+    out.delta_abs = abs[0];
+    out.theta_abs = abs[1];
+    out.alpha_abs = abs[2];
+    out.beta_abs = abs[3];
+    out.gamma_abs = abs[4];
+    if (total > T(0)) {
+      out.delta_rel = abs[0] / total;
+      out.theta_rel = abs[1] / total;
+      out.alpha_rel = abs[2] / total;
+      out.beta_rel = abs[3] / total;
+      out.gamma_rel = abs[4] / total;
+    }
+    return out;
+  }
+
+ private:
+  static constexpr std::size_t kBands = 5;
+  std::uint16_t first_[kBands + 1] = {};  // band b is first_[b] .. first_[b + 1] - 1
+};
+
 struct EegConfig {
   double fs = 256.0;
   std::size_t hop = 0;  // 0 => Window/2
@@ -78,6 +127,7 @@ class EegPipeline {
     }
     art_sums_.configure(artifact_window_);
     fft_.init_tables();
+    bins_.configure(cfg.fs, Window);
     reset();
     ready_ = true;
     return true;
@@ -140,13 +190,6 @@ class EegPipeline {
     hist_.push_overwrite(x);
   }
 
-  static bool in_band(double f, double lo, double hi, bool last) noexcept {
-    if (last) {
-      return f >= lo && f <= hi;
-    }
-    return f >= lo && f < hi;
-  }
-
   void compute_spectrum() noexcept {
     // Remove the window mean: the Hann main lobe would otherwise spread electrode
     // DC into the first bins, which belong to delta when fs / Window >= 0.5 Hz.
@@ -166,43 +209,12 @@ class EegPipeline {
     typename Radix2Fft<Window, T>::Complex spec[Window];
     fft_.forward_real(buf, spec);
 
-    BasicEegBandPowers<T> b{};
-    T total = T(0);
-    const double df = cfg_.fs / static_cast<double>(Window);
-    for (std::size_t k = 0; k <= Window / 2; ++k) {
-      const double f = static_cast<double>(k) * df;
-      const T p = std::norm(spec[k]);
-      if (in_band(f, 0.5, 4.0, false)) {
-        b.delta_abs += p;
-      }
-      if (in_band(f, 4.0, 8.0, false)) {
-        b.theta_abs += p;
-      }
-      if (in_band(f, 8.0, 13.0, false)) {
-        b.alpha_abs += p;
-      }
-      if (in_band(f, 13.0, 30.0, false)) {
-        b.beta_abs += p;
-      }
-      if (in_band(f, 30.0, 45.0, true)) {
-        b.gamma_abs += p;
-      }
-      if (f >= 0.5 && f <= 45.0) {
-        total += p;
-      }
-    }
-    if (total > T(0)) {
-      b.delta_rel = b.delta_abs / total;
-      b.theta_rel = b.theta_abs / total;
-      b.alpha_rel = b.alpha_abs / total;
-      b.beta_rel = b.beta_abs / total;
-      b.gamma_rel = b.gamma_abs / total;
-    }
-    bands_ = b;
+    bands_ = bins_.powers<T>([&](std::size_t k) { return std::norm(spec[k]); });
   }
 
   EegConfig cfg_{};
   Radix2Fft<Window, T> fft_{};
+  EegBandBins bins_{};
   RingBuffer<T, kHistory> hist_{};
   WindowSums<T> art_sums_{};
   BasicEegBandPowers<T> bands_{};
