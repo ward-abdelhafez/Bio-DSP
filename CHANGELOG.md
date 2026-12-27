@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Arduino and PlatformIO packages.** Sketches use `#include <BioDSP.h>`, or `<BioDSP_C.h>` for the C API.
+- New starter sketch, `examples/heart_rate`.
+
 ## 1.2.0
 
 Existing pipelines give the same results as in 1.1.0. Figures are from an emulated Cortex-M4F in `float`.

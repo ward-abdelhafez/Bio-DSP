@@ -1,9 +1,9 @@
 #pragma once
 
-#include "biodsp/eeg.hpp"
-#include "biodsp/fft.hpp"
-#include "biodsp/types.hpp"
-#include "biodsp/window.hpp"
+#include "eeg.hpp"
+#include "fft.hpp"
+#include "types.hpp"
+#include "window.hpp"
 
 #include <algorithm>
 #include <array>

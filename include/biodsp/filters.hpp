@@ -1,8 +1,8 @@
 #pragma once
 
-#include "biodsp/biquad.hpp"
-#include "biodsp/filter_design.hpp"
-#include "biodsp/types.hpp"
+#include "biquad.hpp"
+#include "filter_design.hpp"
+#include "types.hpp"
 
 namespace biodsp {
 

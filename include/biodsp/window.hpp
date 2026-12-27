@@ -1,6 +1,6 @@
 #pragma once
 
-#include "biodsp/ring_buffer.hpp"
+#include "ring_buffer.hpp"
 
 #include <algorithm>
 #include <cmath>

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "biodsp/window.hpp"
+#include "window.hpp"
 
 #include <algorithm>
 #include <cstddef>

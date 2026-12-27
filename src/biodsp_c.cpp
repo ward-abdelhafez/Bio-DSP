@@ -1,6 +1,6 @@
-#include "biodsp/biodsp_c.h"
+#include "../include/biodsp/biodsp_c.h"
 
-#include "biodsp/biodsp.hpp"
+#include "../include/biodsp/biodsp.hpp"
 
 #include <cstddef>
 #include <cstdint>

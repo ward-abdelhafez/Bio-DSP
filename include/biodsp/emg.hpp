@@ -1,8 +1,8 @@
 #pragma once
 
-#include "biodsp/filters.hpp"
-#include "biodsp/types.hpp"
-#include "biodsp/window.hpp"
+#include "filters.hpp"
+#include "types.hpp"
+#include "window.hpp"
 
 #include <algorithm>
 #include <cmath>

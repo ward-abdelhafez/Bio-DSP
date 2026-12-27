@@ -131,9 +131,47 @@ jobs:
           arduino-cli core update-index
           arduino-cli core install esp32:esp32@3.3.13
 
-      - name: Build the board benchmark
+      - name: Check the Arduino library package
+        uses: arduino/arduino-lint-action@v2
+        with:
+          compliance: strict
+          library-manager: submit
+
+      - name: Build the examples
         run: |
           for board in esp32 esp32s3; do
-            arduino-cli compile --fqbn "esp32:esp32:$board" --warnings all \
-              --build-property "compiler.cpp.extra_flags=-I$PWD/include" examples/board_benchmark
+            for example in heart_rate board_benchmark; do
+              arduino-cli compile --fqbn "esp32:esp32:$board" --warnings all --library . "examples/$example"
+            done
+          done
+
+  platformio:
+    name: platformio (build only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install platformio==6.2.0
+
+      # Build from the packed file, so that a file missing from the package is noticed.
+      # Packing downloads the SPDX license list, so retry in case the network fails.
+      - name: Pack the library
+        run: |
+          for wait in 10 30 0; do
+            pio pkg pack . --output "$RUNNER_TEMP/biodsp.tar.gz" && break
+            sleep "$wait"
+          done
+          mkdir -p "$RUNNER_TEMP/lib/Bio-DSP"
+          tar xzf "$RUNNER_TEMP/biodsp.tar.gz" -C "$RUNNER_TEMP/lib/Bio-DSP"
+
+      - name: Build the examples for STM32
+        run: |
+          for example in heart_rate board_benchmark; do
+            pio ci "examples/$example" --board nucleo_f446re --lib "$RUNNER_TEMP/lib/Bio-DSP" \
+              --project-option "build_unflags=-std=gnu++17" --project-option "build_flags=-std=gnu++20"
           done
