@@ -163,7 +163,7 @@ uint32_t biodsp_artifact_process(biodsp_artifact* h, double x) {
     return 0;
   }
   uint32_t flags = 0;
-  if (!biodsp::is_finite(x)) {
+  if (!biodsp::is_usable(x)) {
     h->stats.push(0.0);
     return biodsp::kArtifactNonFinite;
   }

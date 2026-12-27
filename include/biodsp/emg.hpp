@@ -76,7 +76,7 @@ class EmgPipeline {
       ready_ = false;
       return false;
     }
-    if (!rms_.configure(rms_len_) || !art_stats_.configure(artifact_window_)) {
+    if (!mean_square_.configure(rms_len_) || !art_stats_.configure(artifact_window_)) {
       ready_ = false;
       return false;
     }
@@ -88,7 +88,7 @@ class EmgPipeline {
   void reset() noexcept {
     bp_.reset();
     notch_.reset();
-    rms_.reset();
+    mean_square_.reset();
     art_stats_.reset();
     sample_index_ = -1;
     active_ = false;
@@ -104,15 +104,15 @@ class EmgPipeline {
     ++sample_index_;
     out.sample_index = sample_index_;
     out.artifacts = artifact_flags(x);
-    double y = finite_or_zero(x);
+    double y = usable_or_zero(x);
     if (notch_enabled_) {
       y = notch_.process(y);
     }
     y = bp_.process(y);
     out.filtered = y;
     out.rectified = std::abs(y);
-    rms_.push(out.rectified);
-    out.envelope = rms_.rms();
+    mean_square_.push(y * y);
+    out.envelope = std::sqrt(std::max(0.0, mean_square_.mean()));
 
     out.onset = false;
     out.offset = false;
@@ -140,7 +140,7 @@ class EmgPipeline {
  private:
   std::uint32_t artifact_flags(double x) noexcept {
     std::uint32_t flags = kArtifactNone;
-    if (!is_finite(x)) {
+    if (!is_usable(x)) {
       flags |= kArtifactNonFinite;
       art_stats_.push(0.0);
       return flags;
@@ -158,7 +158,7 @@ class EmgPipeline {
   EmgConfig cfg_{};
   ButterworthBandpass bp_{};
   NotchFilter notch_{};
-  RuntimeWindowStats<kMaxFsWindow> rms_{};
+  MovingMean<kMaxFsWindow> mean_square_{};
   RuntimeWindowStats<kMaxFsWindow> art_stats_{};
   std::size_t rms_len_ = 1;
   std::size_t artifact_window_ = 8;

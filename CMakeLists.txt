@@ -58,6 +58,7 @@ if(BIODSP_BUILD_TESTS)
     tests/test_ecg_robust.cpp
     tests/test_emg.cpp
     tests/test_eeg.cpp
+    tests/test_robustness.cpp
     tests/test_c_api.cpp
   )
   target_include_directories(biodsp_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
@@ -70,6 +71,14 @@ if(BIODSP_BUILD_TESTS)
   target_link_libraries(biodsp_zero_alloc PRIVATE biodsp_headers)
   biodsp_apply_flags(biodsp_zero_alloc)
   add_test(NAME biodsp_zero_alloc COMMAND biodsp_zero_alloc)
+
+  # The input guard must survive the flag users are most likely to add on an MCU.
+  add_executable(biodsp_fast_math tests/test_fast_math.cpp)
+  target_include_directories(biodsp_fast_math PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+  target_link_libraries(biodsp_fast_math PRIVATE biodsp_headers)
+  biodsp_apply_flags(biodsp_fast_math)
+  target_compile_options(biodsp_fast_math PRIVATE -O2 -ffast-math)
+  add_test(NAME biodsp_fast_math COMMAND biodsp_fast_math)
 
   # Used by tests/validate_mitbih.py, which needs network access and is not a ctest.
   add_executable(biodsp_ecg_rpeaks tests/ecg_rpeaks.cpp)

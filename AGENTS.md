@@ -37,7 +37,7 @@ These are **hard invariants**. A PR that violates them is not mergeable.
 4. No RTTI (`dynamic_cast`, `typeid`) in core headers.
 5. Coefficient design (Butterworth SOS, notch, Hann, twiddles) runs at **construction / `configure()`**, never per sample.
 6. Sample type in the public streaming API is IEEE-754 `double` unless a header is explicitly templated. Do not silently switch to `float` in v1; SciPy tolerances assume `double`.
-7. Guard every sample: NaN/Inf must not poison IIR state. Replace non-finite input with `0` after raising the artifact flag, or skip the IIR update and emit `0`. Follow `SPEC.md`.
+7. Guard every sample with `is_usable()` / `usable_or_zero()`, not `std::isfinite` (which `-ffast-math` removes): NaN, Inf and corrupt huge values must not poison IIR state. Replace non-finite input with `0` after raising the artifact flag, or skip the IIR update and emit `0`. Follow `SPEC.md`.
 8. The dedicated test `biodsp_zero_alloc` overrides global `operator new` and asserts **zero** allocations across streaming loops. If you add a pipeline, extend that test.
 9. C API `*_create` / `*_destroy` may allocate. C `*_process` must not.
 10. No hidden global mutable DSP state. Each filter/pipeline instance is independent.

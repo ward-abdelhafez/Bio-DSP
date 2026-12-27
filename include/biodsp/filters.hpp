@@ -26,7 +26,7 @@ class ButterworthBandpass {
   void reset() noexcept { filter_.reset(); }
 
   [[nodiscard]] double process(double x) noexcept {
-    const double xin = finite_or_zero(x);
+    const double xin = usable_or_zero(x);
     return filter_.process(xin);
   }
 
@@ -69,9 +69,9 @@ class NotchFilter {
 
   [[nodiscard]] double process(double x) noexcept {
     if (!ready_) {
-      return finite_or_zero(x);
+      return usable_or_zero(x);
     }
-    return biquad_.process(finite_or_zero(x));
+    return biquad_.process(usable_or_zero(x));
   }
 
   [[nodiscard]] bool ready() const noexcept { return ready_; }

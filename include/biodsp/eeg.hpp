@@ -92,7 +92,7 @@ class EegPipeline {
     ++sample_index_;
     out.sample_index = sample_index_;
     out.artifacts = artifact_flags(x);
-    hist_.push_overwrite(finite_or_zero(x));
+    hist_.push_overwrite(usable_or_zero(x));
     ++since_hop_;
     out.spectrum_ready = false;
     if (hist_.full() && since_hop_ >= hop_) {
@@ -110,7 +110,7 @@ class EegPipeline {
  private:
   std::uint32_t artifact_flags(double x) noexcept {
     std::uint32_t flags = kArtifactNone;
-    if (!is_finite(x)) {
+    if (!is_usable(x)) {
       flags |= kArtifactNonFinite;
       art_stats_.push(0.0);
       return flags;
@@ -133,9 +133,18 @@ class EegPipeline {
   }
 
   void compute_spectrum() noexcept {
+    // Remove the window mean: the Hann main lobe would otherwise spread electrode
+    // DC into the first bins, which belong to delta when fs / Window >= 0.5 Hz.
+    // Taken about the oldest sample so that a large offset costs no precision.
     double buf[Window];
+    double mean = 0.0;
     for (std::size_t i = 0; i < Window; ++i) {
-      buf[i] = hist_[i];
+      buf[i] = hist_[i] - hist_[0];
+      mean += buf[i];
+    }
+    mean /= static_cast<double>(Window);
+    for (std::size_t i = 0; i < Window; ++i) {
+      buf[i] -= mean;
     }
     fft_.apply_hann(buf);
     typename Radix2Fft<Window>::Complex spec[Window];
