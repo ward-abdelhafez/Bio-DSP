@@ -307,7 +307,7 @@ C API instantiates windows `128, 256, 512, 1024`.
 - Channels `2p` and `2p + 1` share one complex FFT, `z = x + i y`. With `Z = FFT(z)`, `X[k] = (Z[k] + conj(Z[N-k])) / 2` and `Y[k] = (Z[k] - conj(Z[N-k])) / 2i`.
 - **Scaling is required.** Before pairing, each channel is multiplied by a power of two that brings its peak to between 0.5 and 1, and its powers are scaled back. Otherwise the rounding error of a loud channel leaks into its quiet partner. With a partner up to `1e9` times larger, each band of the quiet channel must stay within `1e-4` (`float`) or `1e-11` (`double`), relative to that band.
 - A channel that is constant over the whole window has zero power in every band, whatever its partner does.
-- `spread_ffts = false` (default): all channels update on the same frame. `true`: pair `p` updates `p * hop / pairs` frames later (rounded down), which lowers the worst-case work per frame. Windows of different pairs then end up to one hop apart, so do not compare such channels at the same instant.
+- `spread_ffts = false` (default): all channels update on the same frame. `true`: pair `p` updates `p * hop / pairs` frames later (rounded down), which lowers the worst-case work per frame. Windows of different pairs then end at different times, less than one hop apart, and `bands` holds each pair's latest spectrum; waiting until every channel has been ready does not line them up. Channels `2p` and `2p + 1` always share a window. Keep the default for features that compare channels at the same instant. With `hop < pairs`, some pairs still update on the same frame.
 - The FFT work buffer is part of the object, so `process()` needs little stack.
 
 There is no C API for it yet.

@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Irregular rhythm warning:** `hrv().irregular` (C: `biodsp_ecg_hrv.irregular`) says that the rhythm is too uneven to trust the HRV values, as in atrial fibrillation. `hrv().irregularity_bpm` is the number behind it. A hint, not a diagnosis. Existing results do not change.
+- Clearer documentation of `MultiEegConfig::spread_ffts`: when to leave it off, and why channels of different pairs are not from the same instant.
 
 ## 1.2.1
 
