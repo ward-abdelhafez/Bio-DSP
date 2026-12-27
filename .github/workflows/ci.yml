@@ -159,8 +159,15 @@ jobs:
       - run: pip install platformio==6.2.0
 
       # Build from the packed file, so that a file missing from the package is noticed.
+      # Packing downloads the SPDX license list, so retry in case the network fails.
       - name: Pack the library
-        run: pio pkg pack . --output "$RUNNER_TEMP/biodsp.tar.gz" && mkdir -p "$RUNNER_TEMP/lib/Bio-DSP" && tar xzf "$RUNNER_TEMP/biodsp.tar.gz" -C "$RUNNER_TEMP/lib/Bio-DSP"
+        run: |
+          for wait in 10 30 0; do
+            pio pkg pack . --output "$RUNNER_TEMP/biodsp.tar.gz" && break
+            sleep "$wait"
+          done
+          mkdir -p "$RUNNER_TEMP/lib/Bio-DSP"
+          tar xzf "$RUNNER_TEMP/biodsp.tar.gz" -C "$RUNNER_TEMP/lib/Bio-DSP"
 
       - name: Build the examples for STM32
         run: |
