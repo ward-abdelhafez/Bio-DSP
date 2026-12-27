@@ -141,6 +141,7 @@ Copy this into the PR body and tick every item:
 
 - The Arduino IDE only puts `src/` on the include path. Headers in `include/biodsp/` therefore include each other by file name (`"types.hpp"`), never as `"biodsp/types.hpp"`, and `src/biodsp_c.cpp` uses `"../include/biodsp/..."`.
 - Keep the version the same in every file that `tests/check_versions.cmake` reads.
+- After a release is tagged, the Arduino Library Manager picks up the tag by itself. PlatformIO does not: the maintainer runs `pio pkg publish <checkout of the tag> --type library`.
 
 ## CI before merging
 

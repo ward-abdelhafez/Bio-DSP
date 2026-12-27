@@ -184,22 +184,23 @@ Measured with `arm-none-eabi-g++` 13.2 for Cortex-M4F, shown as `double` / `floa
 
 You need Espressif's **esp32** boards package, version 3 or later, because the library needs C++20.
 
-1. On the GitHub page, choose **Code > Download ZIP**.
-2. In the Arduino IDE, choose **Sketch > Include Library > Add .ZIP Library** and pick the file.
-3. Open **File > Examples > Bio-DSP > heart_rate**. It runs without a sensor.
+1. Open the **Library Manager**, search for **Bio-DSP** and install it.
+2. Open **File > Examples > Bio-DSP > heart_rate**. It runs without a sensor.
+
+If the search does not find it, choose **Code > Download ZIP** on the GitHub page, then **Sketch > Include Library > Add .ZIP Library** in the Arduino IDE.
 
 Sketches use `#include <BioDSP.h>`, or `<BioDSP_C.h>` for the C API.
 
 ### PlatformIO
 
-The library needs C++20, which most Arduino platforms do not turn on by default. For ESP32, use the [pioarduino](https://github.com/pioarduino/platform-espressif32) platform, which has Arduino core 3 or later:
+The library is in the PlatformIO registry as `wfz/Bio-DSP`. It needs C++20, which most Arduino platforms do not turn on by default. For ESP32, use the [pioarduino](https://github.com/pioarduino/platform-espressif32) platform, which has Arduino core 3 or later:
 
 ```ini
 [env:esp32dev]
 platform = https://github.com/pioarduino/platform-espressif32/releases/download/stable/platform-espressif32.zip
 board = esp32dev
 framework = arduino
-lib_deps = https://github.com/ward-abdelhafez/Bio-DSP.git
+lib_deps = wfz/Bio-DSP@^1.2.1
 ```
 
 For STM32:
@@ -211,7 +212,7 @@ board = nucleo_f446re
 framework = arduino
 build_unflags = -std=gnu++17
 build_flags = -std=gnu++20
-lib_deps = https://github.com/ward-abdelhafez/Bio-DSP.git
+lib_deps = wfz/Bio-DSP@^1.2.1
 ```
 
 ### Have a board?
