@@ -1,10 +1,10 @@
 #pragma once
 
-#include "biodsp/filters.hpp"
-#include "biodsp/hrv.hpp"
-#include "biodsp/ring_buffer.hpp"
-#include "biodsp/types.hpp"
-#include "biodsp/window.hpp"
+#include "filters.hpp"
+#include "hrv.hpp"
+#include "ring_buffer.hpp"
+#include "types.hpp"
+#include "window.hpp"
 
 #include <algorithm>
 #include <array>

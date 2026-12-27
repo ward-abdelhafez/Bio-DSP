@@ -105,6 +105,9 @@ if(BIODSP_BUILD_TESTS)
     target_link_options(biodsp_c99 PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
   endif()
   add_test(NAME biodsp_c99 COMMAND biodsp_c99)
+  add_test(NAME biodsp_versions
+    COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_CURRENT_SOURCE_DIR} -DVERSION=${PROJECT_VERSION}
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_versions.cmake)
 
   add_executable(biodsp_eeg_nomem tests/test_eeg_nomem.cpp)
   target_link_libraries(biodsp_eeg_nomem PRIVATE biodsp_static)

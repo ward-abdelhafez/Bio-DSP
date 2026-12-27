@@ -17,7 +17,9 @@ src/biodsp_c.cpp    C99 opaque-handle wrappers (allocation allowed only in *_cre
 apps/biodsp_cli.cpp Streaming CLI
 tests/              Unit tests, zero-allocation test, tests/validate_*.py
 tests/mcu/          Bare-metal Cortex-M startup, parity and code-size programs for QEMU
-examples/           Arduino sketch that times the pipelines on a board
+examples/           Arduino sketches: heart rate, and timing the pipelines on a board
+src/BioDSP*.h       Entry headers for the Arduino IDE
+library.properties  Arduino package; library.json is the PlatformIO one
 bench/              C++ and Python streaming benchmarks
 SPEC.md             API, math, tolerances, allocation invariants
 AGENTS.md           This contract
@@ -134,6 +136,11 @@ Copy this into the PR body and tick every item:
 - [ ] Benchmarks still run (`biodsp_bench` and `bench/bench_python.py`)
 - [ ] README benchmark table updated if performance-facing code changed
 - [ ] No secrets, no generated `build/` artifacts
+
+## Arduino and PlatformIO packaging
+
+- The Arduino IDE only puts `src/` on the include path. Headers in `include/biodsp/` therefore include each other by file name (`"types.hpp"`), never as `"biodsp/types.hpp"`, and `src/biodsp_c.cpp` uses `"../include/biodsp/..."`.
+- Keep the version the same in every file that `tests/check_versions.cmake` reads.
 
 ## CI before merging
 

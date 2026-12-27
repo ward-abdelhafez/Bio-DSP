@@ -1,7 +1,7 @@
 #pragma once
 
-#include "biodsp/stats.hpp"
-#include "biodsp/types.hpp"
+#include "stats.hpp"
+#include "types.hpp"
 
 #include <cmath>
 #include <cstddef>

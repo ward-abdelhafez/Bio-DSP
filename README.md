@@ -16,7 +16,7 @@ include/biodsp/biodsp_c.h
 src/biodsp_c.cpp    C99 opaque handles (heap optional)
 apps/biodsp_cli.cpp CSV / synthetic streaming CLI
 tests/              Unit tests, zero-allocation check, SciPy, MIT-BIH and microcontroller validation
-examples/           Arduino sketch that times the pipelines on your board
+examples/           Arduino sketches: heart rate, and timing the pipelines on your board
 bench/              C++ vs Python streaming latency and throughput
 SPEC.md             API, math, tolerances, allocation invariants
 AGENTS.md           Shared contract for Grok Build and Claude Code
@@ -180,12 +180,46 @@ Measured with `arm-none-eabi-g++` 13.2 for Cortex-M4F, shown as `double` / `floa
 - **Speed on real chips is not yet measured**, in either type.
 - **Results match desktop** to within 1e-14 (`float`: 1e-5) on emulated Cortex-M4F and Cortex-M7, with every R peak at the same sample. `tests/validate_mcu.py` checks this in CI.
 
+### Arduino IDE
+
+You need Espressif's **esp32** boards package, version 3 or later, because the library needs C++20.
+
+1. On the GitHub page, choose **Code > Download ZIP**.
+2. In the Arduino IDE, choose **Sketch > Include Library > Add .ZIP Library** and pick the file.
+3. Open **File > Examples > Bio-DSP > heart_rate**. It runs without a sensor.
+
+Sketches use `#include <BioDSP.h>`, or `<BioDSP_C.h>` for the C API.
+
+### PlatformIO
+
+The library needs C++20, which most Arduino platforms do not turn on by default. For ESP32, use the [pioarduino](https://github.com/pioarduino/platform-espressif32) platform, which has Arduino core 3 or later:
+
+```ini
+[env:esp32dev]
+platform = https://github.com/pioarduino/platform-espressif32/releases/download/stable/platform-espressif32.zip
+board = esp32dev
+framework = arduino
+lib_deps = https://github.com/ward-abdelhafez/Bio-DSP.git
+```
+
+For STM32:
+
+```ini
+[env:nucleo_f446re]
+platform = ststm32
+board = nucleo_f446re
+framework = arduino
+build_unflags = -std=gnu++17
+build_flags = -std=gnu++20
+lib_deps = https://github.com/ward-abdelhafez/Bio-DSP.git
+```
+
 ### Have a board?
 
 `examples/board_benchmark` times every pipeline in both types with synthetic input, so no sensor is needed. From the repository root, for an ESP32:
 
 ```bash
-arduino-cli compile --fqbn esp32:esp32:esp32 --build-property "compiler.cpp.extra_flags=-I$PWD/include" --upload --port /dev/ttyUSB0 examples/board_benchmark
+arduino-cli compile --fqbn esp32:esp32:esp32 --library . --upload --port /dev/ttyUSB0 examples/board_benchmark
 ```
 
 Please paste the serial output into a **Board report** issue.

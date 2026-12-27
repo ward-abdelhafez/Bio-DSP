@@ -1,9 +1,9 @@
 #pragma once
 
-#include "biodsp/fft.hpp"
-#include "biodsp/ring_buffer.hpp"
-#include "biodsp/types.hpp"
-#include "biodsp/window.hpp"
+#include "fft.hpp"
+#include "ring_buffer.hpp"
+#include "types.hpp"
+#include "window.hpp"
 
 #include <algorithm>
 #include <cmath>

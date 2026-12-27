@@ -1,0 +1,17 @@
+EcgPipeline	KEYWORD1
+EcgPipelineF	KEYWORD1
+EmgPipeline	KEYWORD1
+EmgPipelineF	KEYWORD1
+EegPipeline	KEYWORD1
+EegPipelineF	KEYWORD1
+MultiEegPipeline	KEYWORD1
+MultiEegPipelineF	KEYWORD1
+EcgConfig	KEYWORD1
+EmgConfig	KEYWORD1
+EegConfig	KEYWORD1
+MultiEegConfig	KEYWORD1
+configure	KEYWORD2
+process	KEYWORD2
+reset	KEYWORD2
+hrv	KEYWORD2
+quality	KEYWORD2
