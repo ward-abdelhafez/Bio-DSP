@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Irregular rhythm warning:** `hrv().irregular` (C: `biodsp_ecg_hrv.irregular`) says that the rhythm is too uneven to trust the HRV values, as in atrial fibrillation. `hrv().irregularity` is the number behind it. A hint, not a diagnosis. Existing results do not change.
+
 ## 1.2.1
 
 Packaging only: signal processing and results are the same as in 1.2.0.

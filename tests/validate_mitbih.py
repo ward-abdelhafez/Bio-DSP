@@ -11,7 +11,7 @@ Scoring: first signal of each record, one-to-one matching within +/-150 ms, firs
 HRV: every 8th beat, hrv() is compared with RMSSD/SDNN of the expert-labelled
 normal-to-normal intervals over the same 32 intervals. Paced records are left out;
 atrial fibrillation/flutter is reported separately because no RR rule can tell its
-irregular beats from ectopic ones.
+irregular beats from ectopic ones. The irregular flag has to separate the two groups.
 """
 
 from __future__ import annotations
@@ -42,6 +42,7 @@ RHYTHM = 28
 PACED = {"102", "104", "107", "217"}
 HRV_WINDOW = 32
 HRV_LIMITS = {"normal": 1.0, "ectopic": 5.0}  # median RMSSD error, ms
+MIN_AF_FLAGGED = 0.90  # share of windows with hrv().irregular
 
 
 def load_hashes() -> dict[str, str]:
@@ -116,7 +117,7 @@ def annotations(atr: bytes) -> tuple[np.ndarray, np.ndarray, list[tuple[int, int
 
 
 def hrv_errors(table: np.ndarray, beats: np.ndarray, codes: np.ndarray, rhythms: list[tuple[int, str]]) -> list:
-    """Per window: (kind, |RMSSD error| of rmssd_ms, of hrv(), |SDNN error| of hrv(), usable)."""
+    """Per window: (kind, |RMSSD error| of rmssd_ms, of hrv(), |SDNN error| of hrv(), usable, irregular)."""
     found = table[:, 0].astype(int)
     rr = 1000.0 * np.diff(beats) / FS
     normal = np.isin(codes, NORMAL_CODES)
@@ -136,8 +137,8 @@ def hrv_errors(table: np.ndarray, beats: np.ndarray, codes: np.ndarray, rhythms:
         active = [r for k, (s, r) in enumerate(rhythms) if s <= z and (k + 1 == len(rhythms) or rhythms[k + 1][0] > a)]
         ectopic = not normal[(beats >= a - slack) & (beats <= z + slack)].all()
         kind = "AF" if {"(AFIB", "(AFL"} & set(active) else "ectopic" if ectopic else "normal"
-        _, plain, clean, sdnn, used = table[e]
-        rows.append((kind, abs(plain - rmssd), abs(clean - rmssd), abs(sdnn - x[ok].std(ddof=1)), used >= 8))
+        _, plain, clean, sdnn, used, irregular = table[e]
+        rows.append((kind, abs(plain - rmssd), abs(clean - rmssd), abs(sdnn - x[ok].std(ddof=1)), used >= 8, irregular > 0))
     return rows
 
 
@@ -163,7 +164,7 @@ def run_record(record: str, exe: Path, cache: Path, hashes: dict[str, str], prec
     out = subprocess.run(
         [str(exe), str(FS), "60", precision], input=first_signal(dat).tobytes(), stdout=subprocess.PIPE, check=True
     )
-    table = np.array(out.stdout.split(), dtype=float).reshape(-1, 5)
+    table = np.array(out.stdout.split(), dtype=float).reshape(-1, 6)
     found = table[:, 0].astype(int)
     if np.any(np.diff(found) < int(0.200 * FS)):
         raise SystemExit(f"{record}: r_index not increasing by at least the refractory period")
@@ -197,6 +198,9 @@ def main() -> int:
     min_se = args.min_se if args.min_se is not None else (99.6 if args.all else 99.2)
     min_ppv = args.min_ppv if args.min_ppv is not None else (99.7 if args.all else 99.1)
 
+    # Noise in 105 and 108 causes false beats, so HRV is wrong there and the flag is right.
+    max_normal_flagged = 0.05 if args.all else 0.10
+
     hashes = load_hashes()
     records = sorted({n[:3] for n in hashes}) if args.all else args.records or SUBSET
     args.cache.mkdir(parents=True, exist_ok=True)
@@ -227,6 +231,11 @@ def main() -> int:
         )
         if kind in HRV_LIMITS and np.median(clean) > HRV_LIMITS[kind]:
             print(f"above the allowed median RMSSD error of {HRV_LIMITS[kind]} ms")
+            ok = False
+        flagged = np.mean([h[5] for h in w])
+        print(f"HRV {kind:>7}: {flagged:.1%} of windows flagged irregular")
+        if (kind == "AF" and flagged < MIN_AF_FLAGGED) or (kind == "normal" and flagged > max_normal_flagged):
+            print(f"outside the allowed share (AF >= {MIN_AF_FLAGGED:.0%}, normal <= {max_normal_flagged:.0%})")
             ok = False
     return 0 if ok else 1
 

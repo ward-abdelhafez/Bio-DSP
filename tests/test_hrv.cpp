@@ -82,6 +82,32 @@ int test_hrv() {
     EXPECT_EQ(hrv_of(rr, gap).nn_pairs, 18);
     EXPECT_TRUE(hrv_of(rr).rmssd_ms > 20.0);
   }
+  // Irregularity: a few early beats, a drift or a gap do not count, bigeminy does.
+  {
+    EXPECT_NEAR(hrv_of(base).irregularity, 20.0 / 800.0, 1e-12);
+    EXPECT_TRUE(!hrv_of(base).irregular);
+    auto few = base;
+    for (std::size_t at = 2; at < few.size(); at += 6) {
+      few[at] = 500.0;
+      few[at + 1] = 1100.0;
+    }
+    EXPECT_TRUE(!hrv_of(few).irregular);
+    std::vector<double> bigeminy(32), at_limit(32), above(32);
+    for (std::size_t i = 0; i < 32; ++i) {
+      bigeminy[i] = i % 2 == 0 ? 550.0 : 1050.0;
+      at_limit[i] = i % 2 == 0 ? 960.0 : 1040.0;
+      above[i] = i % 2 == 0 ? 959.0 : 1041.0;
+    }
+    EXPECT_TRUE(hrv_of(bigeminy).irregular);
+    EXPECT_NEAR(hrv_of(at_limit).irregularity, biodsp::kHrvIrregular, 1e-12);
+    EXPECT_TRUE(hrv_of(above).irregular);
+    // Eight changes are needed, and changes across a gap are not used.
+    const std::vector<double> eight(bigeminy.begin(), bigeminy.begin() + 8);
+    const std::vector<double> nine(bigeminy.begin(), bigeminy.begin() + 9);
+    EXPECT_NEAR(hrv_of(eight).irregularity, 0.0, 0.0);
+    EXPECT_TRUE(hrv_of(nine).irregular);
+    EXPECT_TRUE(!hrv_of(nine, kAllLinked & ~(1u << 4)).irregular);
+  }
   // Too little data, and more intervals than the window holds.
   EXPECT_EQ(hrv_of({}).rr_count, 0);
   EXPECT_EQ(hrv_of({800.0, 810.0}).rmssd_ms, 0.0);
@@ -125,7 +151,16 @@ int test_hrv() {
     EXPECT_EQ(c.nn_pairs, v.nn_pairs);
     EXPECT_NEAR(c.rmssd_ms, v.rmssd_ms, 0.0);
     EXPECT_NEAR(c.sdnn_ms, v.sdnn_ms, 0.0);
-    EXPECT_EQ(biodsp_ecg_get_hrv(h, &c, sizeof c - 1), BIODSP_ERR_INVALID_ARG);
+    EXPECT_NEAR(c.irregularity, v.irregularity, 0.0);
+    EXPECT_EQ(c.irregular, 0);
+    // A program built against v1.1 passes the shorter struct: nothing past it is written.
+    c.irregularity = -1.0;
+    c.irregular = -1;
+    EXPECT_EQ(biodsp_ecg_get_hrv(h, &c, BIODSP_ECG_HRV_V1_1_SIZE), BIODSP_OK);
+    EXPECT_EQ(c.nn_count, v.nn_count);
+    EXPECT_NEAR(c.irregularity, -1.0, 0.0);
+    EXPECT_EQ(c.irregular, -1);
+    EXPECT_EQ(biodsp_ecg_get_hrv(h, &c, BIODSP_ECG_HRV_V1_1_SIZE - 1), BIODSP_ERR_INVALID_ARG);
     EXPECT_EQ(biodsp_ecg_get_hrv(nullptr, &c, sizeof c), BIODSP_ERR_INVALID_ARG);
     EXPECT_EQ(biodsp_ecg_get_hrv(h, nullptr, sizeof c), BIODSP_ERR_INVALID_ARG);
 
@@ -135,6 +170,21 @@ int test_hrv() {
     EXPECT_EQ(p.hrv().nn_count, 32);
     EXPECT_EQ(p.hrv().nn_pairs, 30);
     EXPECT_TRUE(p.hrv().rmssd_ms < 5.0);
+    EXPECT_TRUE(!p.hrv().irregular);
+
+    // Uneven beats, as in atrial fibrillation, then steady ones again.
+    std::vector<int> uneven{200};
+    unsigned seed = 1;
+    for (int k = 0; k < 40; ++k) {
+      seed = seed * 1103515245u + 12345u;
+      uneven.push_back(uneven.back() + 130 + static_cast<int>((seed >> 16) % 120u));
+    }
+    for (int i = 0; i < uneven.back() + 200; ++i) feed(pulses(uneven, i));
+    EXPECT_TRUE(p.hrv().irregular && pf.hrv().irregular);
+    EXPECT_EQ(biodsp_ecg_get_hrv(h, &c, sizeof c), BIODSP_OK);
+    EXPECT_EQ(c.irregular, 1);
+    for (int i = 0; i < 7400; ++i) feed(pulses(r, i % 200 + 200));
+    EXPECT_TRUE(!p.hrv().irregular && !pf.hrv().irregular);
 
     p.reset();
     EXPECT_EQ(p.hrv().rr_count, 0);

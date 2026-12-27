@@ -530,6 +530,8 @@ biodsp_status biodsp_ecg_get_hrv(const biodsp_ecg* h, biodsp_ecg_hrv* out, size_
   full.mean_nn_ms = v.mean_nn_ms;
   full.rmssd_ms = v.rmssd_ms;
   full.sdnn_ms = v.sdnn_ms;
+  full.irregularity = v.irregularity;
+  full.irregular = v.irregular ? 1 : 0;
   std::memset(out, 0, struct_size);
   std::memcpy(out, &full, struct_size < sizeof(full) ? struct_size : sizeof(full));
   return BIODSP_OK;
