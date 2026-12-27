@@ -190,8 +190,9 @@ def main() -> int:
     parser.add_argument("--min-se", type=float, help="minimum sensitivity, percent")
     parser.add_argument("--min-ppv", type=float, help="minimum positive predictivity, percent")
     parser.add_argument("--float", action="store_true", help="score the single-precision pipeline")
+    parser.add_argument("--max-fs", action="store_true", help="score the pipeline with MaxFs = 360")
     args = parser.parse_args()
-    precision = "float" if args.float else "double"
+    precision = ("float" if args.float else "double") + ("-360" if args.max_fs else "")
     # The subset is deliberately harder than the database as a whole.
     min_se = args.min_se if args.min_se is not None else (99.6 if args.all else 99.2)
     min_ppv = args.min_ppv if args.min_ppv is not None else (99.7 if args.all else 99.1)

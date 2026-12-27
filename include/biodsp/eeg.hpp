@@ -5,6 +5,7 @@
 #include "biodsp/types.hpp"
 #include "biodsp/window.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <cstdint>
@@ -44,18 +45,21 @@ struct BasicEegSample {
 using EegSample = BasicEegSample<double>;
 
 // T is the sample type: double, or float for chips without a double-precision FPU.
-template <std::size_t Window, typename T = double>
+// MaxFs is the highest sample rate configure() accepts; a lower one saves memory.
+template <std::size_t Window, typename T = double, std::size_t MaxFs = 4096>
 class EegPipeline {
   static_assert(Window >= 32 && Window <= 1024 && (Window & (Window - 1)) == 0,
                 "EEG window must be a power of two in [32, 1024]");
+  static_assert(MaxFs >= 1, "MaxFs must be at least 1 Hz");
 
  public:
   using Sample = BasicEegSample<T>;
   static constexpr std::size_t kWindow = Window;
+  static constexpr std::size_t kMaxFs = MaxFs;
 
   bool configure(const EegConfig& cfg) noexcept {
     if (!is_usable_config(cfg.fs) || !is_usable_config(cfg.rail) || !is_usable_config(cfg.flatline_eps) ||
-        !(cfg.fs > 0.0) || !(cfg.rail > 0.0) || !(cfg.flatline_eps >= 0.0)) {
+        !(cfg.fs > 0.0) || !(cfg.fs <= static_cast<double>(MaxFs)) || !(cfg.rail > 0.0) || !(cfg.flatline_eps >= 0.0)) {
       ready_ = false;
       return false;
     }
@@ -72,14 +76,7 @@ class EegPipeline {
     if (half_sec > artifact_window_) {
       artifact_window_ = half_sec;
     }
-    if (artifact_window_ > 2048) {
-      ready_ = false;
-      return false;
-    }
-    if (!art_stats_.configure(artifact_window_)) {
-      ready_ = false;
-      return false;
-    }
+    art_sums_.configure(artifact_window_);
     fft_.init_tables();
     reset();
     ready_ = true;
@@ -88,7 +85,7 @@ class EegPipeline {
 
   void reset() noexcept {
     hist_.clear();
-    art_stats_.reset();
+    art_sums_.reset();
     sample_index_ = -1;
     since_hop_ = 0;
     bands_ = BasicEegBandPowers<T>{};
@@ -102,10 +99,9 @@ class EegPipeline {
     ++sample_index_;
     out.sample_index = sample_index_;
     out.artifacts = artifact_flags(x);
-    hist_.push_overwrite(usable_or_zero(x));
     ++since_hop_;
     out.spectrum_ready = false;
-    if (hist_.full() && since_hop_ >= hop_) {
+    if (hist_.size() >= Window && since_hop_ >= hop_) {
       compute_spectrum();
       since_hop_ = 0;
       out.spectrum_ready = true;
@@ -118,21 +114,30 @@ class EegPipeline {
   [[nodiscard]] const BasicEegBandPowers<T>& bands() const noexcept { return bands_; }
 
  private:
+  // 0.5 s for the flatline check (at least 8 samples, always less than a window).
+  static constexpr std::size_t kHistory = std::max(Window, (MaxFs + 1) / 2);
+
   std::uint32_t artifact_flags(T x) noexcept {
     std::uint32_t flags = kArtifactNone;
+    store(usable_or_zero(x));
     if (!is_usable(x)) {
       flags |= kArtifactNonFinite;
-      art_stats_.push(T(0));
       return flags;
     }
     if (std::abs(x) >= rail_) {
       flags |= kArtifactSaturation;
     }
-    art_stats_.push(x);
-    if (art_stats_.full() && art_stats_.variance() <= flat_variance_) {
+    if (art_sums_.full() && art_sums_.variance() <= flat_variance_) {
       flags |= kArtifactFlatline;
     }
     return flags;
+  }
+
+  // One history serves both the flatline check and the FFT.
+  void store(T x) noexcept {
+    const T leaving = art_sums_.full() ? hist_[hist_.size() - artifact_window_] : T(0);
+    art_sums_.push(x, leaving);
+    hist_.push_overwrite(x);
   }
 
   static bool in_band(double f, double lo, double hi, bool last) noexcept {
@@ -148,8 +153,9 @@ class EegPipeline {
     // Taken about the oldest sample so that a large offset costs no precision.
     T buf[Window];
     T mean = T(0);
+    const std::size_t first = hist_.size() - Window;
     for (std::size_t i = 0; i < Window; ++i) {
-      buf[i] = hist_[i] - hist_[0];
+      buf[i] = hist_[first + i] - hist_[first];
       mean += buf[i];
     }
     mean /= static_cast<T>(Window);
@@ -197,8 +203,8 @@ class EegPipeline {
 
   EegConfig cfg_{};
   Radix2Fft<Window, T> fft_{};
-  RingBuffer<T, Window> hist_{};
-  RuntimeWindowStats<2048, T> art_stats_{};
+  RingBuffer<T, kHistory> hist_{};
+  WindowSums<T> art_sums_{};
   BasicEegBandPowers<T> bands_{};
   std::size_t hop_ = Window / 2;
   std::size_t since_hop_ = 0;
@@ -211,7 +217,7 @@ class EegPipeline {
 
 using EegPipeline256 = EegPipeline<256>;
 
-template <std::size_t Window>
-using EegPipelineF = EegPipeline<Window, float>;
+template <std::size_t Window, std::size_t MaxFs = 4096>
+using EegPipelineF = EegPipeline<Window, float, MaxFs>;
 
 }  // namespace biodsp

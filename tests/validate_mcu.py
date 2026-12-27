@@ -29,7 +29,7 @@ TARGETS = {
 }
 UNIT_TESTS = [
     "test_main", "test_ring_buffer", "test_filters", "test_artifact", "test_ecg", "test_ecg_robust",
-    "test_emg", "test_eeg", "test_robustness", "test_c_api", "test_pr_c", "test_float",
+    "test_emg", "test_eeg", "test_robustness", "test_c_api", "test_pr_c", "test_float", "test_max_fs",
     "test_hrv", "test_quality",
 ]
 # Absolute below 1, relative above. Coefficients come from each platform's libm,
@@ -91,7 +91,12 @@ def check_target(name: str, host_text: str, work: Path) -> list[str]:
     log.append(f"[{name}] unit tests in QEMU: {units.strip().splitlines()[-1]}")
 
     strict = ["-fno-exceptions", "-fno-rtti"]
-    for precision, define in (("double", []), ("float", ["-DBIODSP_C_SINGLE_PRECISION"])):
+    for precision, define in (
+        ("double", []),
+        ("float", ["-DBIODSP_C_SINGLE_PRECISION"]),
+        ("small", ["-DBIODSP_C_SINGLE_PRECISION", "-DBIODSP_C_ECG_MAX_FS=250", "-DBIODSP_C_EMG_MAX_FS=1000",
+                   "-DBIODSP_C_EEG_MAX_FS=256"]),
+    ):
         defs = ["-DBIODSP_STATIC", "-DBIODSP_C_NO_HEAP", *define]
         test_c, lib = work / f"{name}-c-{precision}.o", work / f"{name}-clib-{precision}.o"
         sh(["arm-none-eabi-gcc", "-std=c99", "-O2", *WARN, *flags, *defs, f"-I{ROOT / 'include'}",
@@ -121,7 +126,7 @@ def check_target(name: str, host_text: str, work: Path) -> list[str]:
             raise RuntimeError(f"{name}: {pipe} differs from desktop by {worst:.3g} (limit {tol:g})")
         same = sum(d == 0.0 for d in diffs) / len(diffs)
         _, ram, cfg_stack, run_stack, instr, instr_max = sizes[pipe]
-        log.append(f"[{name}] {pipe:13s} max error vs desktop {worst:.1e} ({100 * same:.0f}% bit-identical)  "
+        log.append(f"[{name}] {pipe:19s} max error vs desktop {worst:.1e} ({100 * same:.0f}% bit-identical)  "
                    f"object {ram} B  stack configure {cfg_stack} B, process {run_stack} B  "
                    f"instructions per sample {instr}, worst {instr_max}")
 

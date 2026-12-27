@@ -4,6 +4,8 @@
 #include <cmath>
 #include <complex>
 #include <cstddef>
+#include <cstdint>
+#include <type_traits>
 
 namespace biodsp {
 
@@ -28,7 +30,7 @@ class Radix2Fft {
         y = (y << 1) | (x & 1u);
         x >>= 1;
       }
-      bitrev_[i] = y;
+      bitrev_[i] = static_cast<Index>(y);
     }
     constexpr double kPi = 3.14159265358979323846;
     for (std::size_t i = 0; i < N / 2; ++i) {
@@ -80,7 +82,8 @@ class Radix2Fft {
   [[nodiscard]] const std::array<T, N>& hann() const noexcept { return hann_; }
 
  private:
-  std::array<std::size_t, N> bitrev_{};
+  using Index = std::conditional_t<(N <= 65536), std::uint16_t, std::uint32_t>;
+  std::array<Index, N> bitrev_{};
   std::array<Complex, N / 2> twiddle_{};
   std::array<T, N> hann_{};
 };

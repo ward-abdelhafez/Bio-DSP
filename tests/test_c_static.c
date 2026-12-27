@@ -79,6 +79,8 @@ static void test_ecg(void) {
   CHECK(biodsp_ecg_create_in(&h, NULL, sizeof ecg_mem, &cfg) == BIODSP_ERR_INVALID_ARG);
   CHECK(biodsp_ecg_create_in(NULL, &ecg_mem, sizeof ecg_mem, &cfg) == BIODSP_ERR_INVALID_ARG);
   CHECK(biodsp_ecg_create_in(&h, &ecg_mem, sizeof ecg_mem, NULL) == BIODSP_ERR_INVALID_ARG);
+  cfg.fs = BIODSP_C_ECG_MAX_FS + 1.0;
+  CHECK(biodsp_ecg_create_in(&h, &ecg_mem, sizeof ecg_mem, &cfg) == BIODSP_ERR_INVALID_ARG);
   cfg.fs = -1.0;
   CHECK(biodsp_ecg_create_in(&h, &ecg_mem, sizeof ecg_mem, &cfg) == BIODSP_ERR_INVALID_ARG);
   CHECK(h == NULL);
@@ -99,6 +101,8 @@ static void test_emg(void) {
   CHECK(fabs(s.envelope - sqrt(0.5)) < 0.01);
   CHECK(s.active == 1);
   biodsp_emg_destroy(h);
+  cfg.fs = BIODSP_C_EMG_MAX_FS + 1.0;
+  CHECK(biodsp_emg_create_in(&h, &emg_mem, sizeof emg_mem, &cfg) == BIODSP_ERR_INVALID_ARG);
 }
 
 static void test_eeg(void) {
@@ -122,6 +126,8 @@ static void test_eeg(void) {
     CHECK(s.alpha_rel > 0.9);
     CHECK(biodsp_eeg_reset(h) == BIODSP_OK);
     biodsp_eeg_destroy(h);
+    cfg.fs = BIODSP_C_EEG_MAX_FS + 1.0;
+    CHECK(biodsp_eeg_create_in(&h, &eeg_mem, sizeof eeg_mem, &cfg) == BIODSP_ERR_INVALID_ARG);
   }
   CHECK(biodsp_eeg_size(200) == 0);
 }

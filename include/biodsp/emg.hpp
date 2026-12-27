@@ -41,11 +41,16 @@ struct BasicEmgSample {
 using EmgSample = BasicEmgSample<double>;
 
 // T is the sample type: double, or float for chips without a double-precision FPU.
-template <typename T>
+// MaxFs is the highest sample rate configure() accepts; a lower one saves memory. The
+// RMS window can hold MaxFs / 2 samples.
+template <typename T, std::size_t MaxFs = 4096>
 class BasicEmgPipeline {
+  static_assert(MaxFs >= 50 && MaxFs <= 4096, "MaxFs must be in [50, 4096]");
+
  public:
   using Sample = BasicEmgSample<T>;
-  static constexpr std::size_t kMaxFsWindow = 2048;
+  static constexpr std::size_t kMaxFsWindow = (MaxFs + 1) / 2;
+  static constexpr std::size_t kMaxFs = MaxFs;
 
   bool configure(const EmgConfig& cfg) noexcept {
     if (!is_usable_config(cfg.fs) || !is_usable_config(cfg.low_hz) || !is_usable_config(cfg.high_hz) ||
@@ -53,7 +58,7 @@ class BasicEmgPipeline {
         !is_usable_config(cfg.rms_window_s) || !is_usable_config(cfg.threshold) ||
         !is_usable_config(cfg.onset_s) || !is_usable_config(cfg.offset_s) ||
         !is_usable_config(cfg.rail) || !is_usable_config(cfg.flatline_eps) || !(cfg.fs >= 50.0) ||
-        !(cfg.fs <= 4000.0) || !(cfg.rms_window_s >= 0.0) || !(cfg.onset_s >= 0.0) ||
+        !(cfg.fs <= 4000.0) || !(cfg.fs <= static_cast<double>(MaxFs)) || !(cfg.rms_window_s >= 0.0) || !(cfg.onset_s >= 0.0) ||
         !(cfg.offset_s >= 0.0) || !(cfg.rail > 0.0) || !(cfg.flatline_eps >= 0.0) ||
         !(cfg.threshold >= 0.0)) {
       ready_ = false;
