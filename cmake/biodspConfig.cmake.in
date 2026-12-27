@@ -1,0 +1,18 @@
+@PACKAGE_INIT@
+
+include("${CMAKE_CURRENT_LIST_DIR}/biodspTargets.cmake")
+
+# The static library is C++. A C-only consumer still needs the C++ runtime and libm.
+if(TARGET biodsp::biodsp_static)
+  set(_biodsp_cxx_runtime "@BIODSP_CXX_STANDARD_LIBRARIES@")
+  if(NOT _biodsp_cxx_runtime AND UNIX)
+    set(_biodsp_cxx_runtime stdc++ m)
+  endif()
+  if(_biodsp_cxx_runtime)
+    set_property(TARGET biodsp::biodsp_static APPEND PROPERTY
+      INTERFACE_LINK_LIBRARIES ${_biodsp_cxx_runtime})
+  endif()
+  unset(_biodsp_cxx_runtime)
+endif()
+
+check_required_components(biodsp)
