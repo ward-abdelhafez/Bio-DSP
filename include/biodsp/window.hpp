@@ -8,7 +8,7 @@
 
 namespace biodsp {
 
-// Both window classes below keep running sums. Subtracting the sample that leaves
+// The window classes below keep running sums. Subtracting the sample that leaves
 // is only exact up to rounding, so after one large sample a plain running sum would
 // stay wrong for good. They therefore build a second sum from scratch and switch to
 // it once it covers a whole window: O(1) per sample, and any error is gone after at
@@ -68,40 +68,35 @@ class MovingMean {
   double next_sum_ = 0.0;
 };
 
-// Mean, RMS and population variance of the last `window` samples. Sums are taken
-// about a reference sample from the signal itself, so a small variance on a large
-// offset (a railed ADC, electrode DC) does not cancel to rounding noise.
-template <std::size_t MaxWindow, typename T = double>
-class RuntimeWindowStats {
-  static_assert(MaxWindow >= 1, "MaxWindow must be at least 1");
-
+// Mean and population variance of the last `window` samples, for a caller that stores
+// the samples itself. Sums are taken about a reference sample from the signal itself,
+// so a small variance on a large offset (a railed ADC, electrode DC) does not cancel
+// to rounding noise.
+template <typename T = double>
+class WindowSums {
  public:
-  bool configure(std::size_t window) noexcept {
-    if (window < 1 || window > MaxWindow) {
-      return false;
-    }
+  void configure(std::size_t window) noexcept {
     window_ = window;
     reset();
-    return true;
   }
 
   void reset() noexcept {
-    buf_.clear();
     now_ = Sums{};
     next_ = Sums{};
+    size_ = 0;
     next_count_ = 0;
   }
 
-  void push(T x) noexcept {
-    if (buf_.empty()) {
+  // `leaving` is the sample pushed `window` pushes ago; it is ignored until full().
+  void push(T x, T leaving) noexcept {
+    if (size_ == 0) {
       now_.ref = static_cast<double>(x);
     }
-    if (buf_.size() == window_) {
-      T old = T(0);
-      buf_.pop(old);
-      now_.remove(old);
+    if (size_ == window_) {
+      now_.remove(leaving);
+    } else {
+      ++size_;
     }
-    buf_.push(x);
     now_.add(x);
     if (next_count_ == 0) {
       next_ = Sums{};
@@ -114,30 +109,21 @@ class RuntimeWindowStats {
     }
   }
 
-  [[nodiscard]] std::size_t size() const noexcept { return buf_.size(); }
+  [[nodiscard]] std::size_t size() const noexcept { return size_; }
   [[nodiscard]] std::size_t window() const noexcept { return window_; }
-  [[nodiscard]] bool full() const noexcept { return buf_.size() == window_; }
-  [[nodiscard]] T value(std::size_t i) const noexcept { return buf_[i]; }  // 0 = oldest
+  [[nodiscard]] bool full() const noexcept { return size_ == window_; }
 
   [[nodiscard]] double mean() const noexcept {
-    return buf_.empty() ? 0.0 : now_.ref + now_.d / count();
+    return size_ == 0 ? 0.0 : now_.ref + now_.d / count();
   }
 
   [[nodiscard]] double variance() const noexcept {
-    if (buf_.empty()) {
+    if (size_ == 0) {
       return 0.0;
     }
     const double m = now_.d / count();
     return std::max(0.0, now_.dd / count() - m * m);
   }
-
-  [[nodiscard]] double mean_square() const noexcept {
-    const double m = mean();
-    return variance() + m * m;
-  }
-
-  [[nodiscard]] double rms() const noexcept { return std::sqrt(mean_square()); }
-  [[nodiscard]] double stddev() const noexcept { return std::sqrt(variance()); }
 
  private:
   struct Sums {
@@ -157,13 +143,64 @@ class RuntimeWindowStats {
     }
   };
 
-  [[nodiscard]] double count() const noexcept { return static_cast<double>(buf_.size()); }
+  [[nodiscard]] double count() const noexcept { return static_cast<double>(size_); }
 
-  RingBuffer<T, MaxWindow> buf_{};
-  std::size_t window_ = MaxWindow;
+  std::size_t window_ = 1;
+  std::size_t size_ = 0;
   std::size_t next_count_ = 0;
   Sums now_{};
   Sums next_{};
+};
+
+// WindowSums with its own sample storage, plus RMS.
+template <std::size_t MaxWindow, typename T = double>
+class RuntimeWindowStats {
+  static_assert(MaxWindow >= 1, "MaxWindow must be at least 1");
+
+ public:
+  RuntimeWindowStats() noexcept { sums_.configure(MaxWindow); }
+
+  bool configure(std::size_t window) noexcept {
+    if (window < 1 || window > MaxWindow) {
+      return false;
+    }
+    buf_.clear();
+    sums_.configure(window);
+    return true;
+  }
+
+  void reset() noexcept {
+    buf_.clear();
+    sums_.reset();
+  }
+
+  void push(T x) noexcept {
+    T leaving = T(0);
+    if (sums_.full()) {
+      buf_.pop(leaving);
+    }
+    buf_.push(x);
+    sums_.push(x, leaving);
+  }
+
+  [[nodiscard]] std::size_t size() const noexcept { return sums_.size(); }
+  [[nodiscard]] std::size_t window() const noexcept { return sums_.window(); }
+  [[nodiscard]] bool full() const noexcept { return sums_.full(); }
+  [[nodiscard]] T value(std::size_t i) const noexcept { return buf_[i]; }  // 0 = oldest
+  [[nodiscard]] double mean() const noexcept { return sums_.mean(); }
+  [[nodiscard]] double variance() const noexcept { return sums_.variance(); }
+
+  [[nodiscard]] double mean_square() const noexcept {
+    const double m = mean();
+    return variance() + m * m;
+  }
+
+  [[nodiscard]] double rms() const noexcept { return std::sqrt(mean_square()); }
+  [[nodiscard]] double stddev() const noexcept { return std::sqrt(variance()); }
+
+ private:
+  RingBuffer<T, MaxWindow> buf_{};
+  WindowSums<T> sums_{};
 };
 
 template <std::size_t MaxLen, typename T = double>

@@ -41,20 +41,25 @@ using EcgSample = BasicEcgSample<double>;
 
 // T is the sample type: double, or float for chips without a double-precision FPU.
 // RR intervals and HRV are computed once per beat, always in double.
-template <typename T>
+// MaxFs is the highest sample rate configure() accepts; a lower one saves memory.
+template <typename T, std::size_t MaxFs = 2000>
 class BasicEcgPipeline {
+  static_assert(MaxFs >= 50 && MaxFs <= 2000, "MaxFs must be in [50, 2000]");
+
  public:
   using Sample = BasicEcgSample<T>;
-  static constexpr std::size_t kMaxFsWindow = 1024;
+  static constexpr std::size_t kMaxFs = MaxFs;
+  // Capacities for MaxFs, rounded as configure() rounds the actual lengths.
+  static constexpr std::size_t kMaxFsWindow = (MaxFs + 1) / 2;  // 0.5 s
   static constexpr std::size_t kRrCapacity = kHrvMaxRr;
-  static constexpr std::size_t kMaxMwiWindow = 320;    // 150 ms at 2 kHz is 300
-  static constexpr std::size_t kMaxPeakHistory = 832;  // 400 ms at 2 kHz, plus smoothing margin
+  static constexpr std::size_t kMaxMwiWindow = (3 * MaxFs + 10) / 20;  // 150 ms
+  static constexpr std::size_t kMaxPeakHistory = 2 * ((2 * MaxFs + 5) / 10) + 2;  // 2 * 200 ms, plus smoothing margin
 
   bool configure(const EcgConfig& cfg) noexcept {
     if (!is_usable_config(cfg.fs) || !is_usable_config(cfg.low_hz) || !is_usable_config(cfg.high_hz) ||
         !is_usable_config(cfg.notch_hz) || !is_usable_config(cfg.notch_q) ||
         !is_usable_config(cfg.rail) || !is_usable_config(cfg.flatline_eps) || !(cfg.fs >= 50.0) ||
-        !(cfg.fs <= 2000.0) || !(cfg.rail > 0.0) || !(cfg.flatline_eps >= 0.0)) {
+        !(cfg.fs <= static_cast<double>(MaxFs)) || !(cfg.rail > 0.0) || !(cfg.flatline_eps >= 0.0)) {
       ready_ = false;
       return false;
     }

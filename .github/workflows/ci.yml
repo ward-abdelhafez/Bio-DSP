@@ -62,6 +62,7 @@ jobs:
         run: |
           python tests/validate_mitbih.py --exe build/biodsp_ecg_rpeaks
           python tests/validate_mitbih.py --exe build/biodsp_ecg_rpeaks --float
+          python tests/validate_mitbih.py --exe build/biodsp_ecg_rpeaks --float --max-fs
 
       - name: ECG signal quality under recorded noise (subset)
         run: python tests/validate_quality.py --exe build/biodsp_ecg_rpeaks

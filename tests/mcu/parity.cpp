@@ -94,6 +94,9 @@ struct Pipes {
   biodsp::EegPipeline<256, T> eeg256;
   biodsp::EegPipeline<512, T> eeg512;
   biodsp::EegPipeline<1024, T> eeg1024;
+  biodsp::BasicEcgPipeline<T, 250> ecg_small;
+  biodsp::BasicEmgPipeline<T, 1000> emg_small;
+  biodsp::EegPipeline<256, T, 256> eeg256_small;
 };
 Pipes<double> g_double;
 Pipes<float> g_float;
@@ -139,33 +142,45 @@ void run_eeg(const char* name, P& pipe) {
   });
 }
 
-template <typename T>
-void run_all(Pipes<T>& p) {
+template <typename T, typename P>
+void run_ecg(const char* name, P& pipe) {
   biodsp::EcgConfig e;
   e.fs = 250.0;
   int beats[64];
   int n_beats = 0;
-  run<T>("ecg", p.ecg, e, ecg_input, [&](int i, const auto& s) {
+  run<T>(name, pipe, e, ecg_input, [&](int i, const auto& s) {
     g_out[i][0] = static_cast<double>(s.filtered);
     g_out[i][1] = static_cast<double>(s.integrated);
     g_out[i][2] = static_cast<double>(s.rmssd_ms);
     if (s.r_peak && n_beats < 64) beats[n_beats++] = static_cast<int>(s.r_index);
   });
   for (int i = 0; i < n_beats; ++i) std::printf("BEAT %d\n", beats[i]);
+}
 
+template <typename T, typename P>
+void run_emg(const char* name, P& pipe) {
   biodsp::EmgConfig m;
   m.fs = 1000.0;
   m.threshold = 0.05;
-  run<T>("emg", p.emg, m, emg_input, [](int i, const auto& s) {
+  run<T>(name, pipe, m, emg_input, [](int i, const auto& s) {
     g_out[i][0] = static_cast<double>(s.filtered);
     g_out[i][1] = static_cast<double>(s.envelope);
     g_out[i][2] = s.active ? 1.0 : 0.0;
   });
+}
 
+template <typename T>
+void run_all(Pipes<T>& p) {
+  run_ecg<T>("ecg", p.ecg);
+  run_emg<T>("emg", p.emg);
   run_eeg<T>("eeg128", p.eeg128);
   run_eeg<T>("eeg256", p.eeg256);
   run_eeg<T>("eeg512", p.eeg512);
   run_eeg<T>("eeg1024", p.eeg1024);
+  // Same pipelines, storage cut to the sample rate in use.
+  run_ecg<T>("ecg-250Hz", p.ecg_small);
+  run_emg<T>("emg-1000Hz", p.emg_small);
+  run_eeg<T>("eeg256-256Hz", p.eeg256_small);
 }
 
 }  // namespace

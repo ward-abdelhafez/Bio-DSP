@@ -84,6 +84,7 @@ if(BIODSP_BUILD_TESTS)
     tests/test_c_api.cpp
     tests/test_pr_c.cpp
     tests/test_float.cpp
+    tests/test_max_fs.cpp
     tests/test_hrv.cpp
     tests/test_quality.cpp
   )
@@ -116,13 +117,18 @@ if(BIODSP_BUILD_TESTS)
   add_test(NAME biodsp_zero_alloc COMMAND biodsp_zero_alloc)
 
   # The heap-free C API: library source and application compiled together, as on an MCU.
-  foreach(precision double float)
+  # "small" is float with handles cut to the sample rates the test uses.
+  foreach(precision double float small)
     set(t biodsp_c_static_${precision})
     add_executable(${t} tests/test_c_static.c src/biodsp_c.cpp)
     target_link_libraries(${t} PRIVATE biodsp_headers)
     target_compile_definitions(${t} PRIVATE BIODSP_STATIC BIODSP_C_NO_HEAP)
-    if(precision STREQUAL "float")
+    if(NOT precision STREQUAL "double")
       target_compile_definitions(${t} PRIVATE BIODSP_C_SINGLE_PRECISION)
+    endif()
+    if(precision STREQUAL "small")
+      target_compile_definitions(${t} PRIVATE
+        BIODSP_C_ECG_MAX_FS=250 BIODSP_C_EMG_MAX_FS=1000 BIODSP_C_EEG_MAX_FS=256)
     endif()
     biodsp_apply_flags(${t})
     add_test(NAME ${t} COMMAND ${t})

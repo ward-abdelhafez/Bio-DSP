@@ -32,12 +32,12 @@ struct biodsp_artifact {
 };
 
 struct biodsp_ecg {
-  biodsp::BasicEcgPipeline<biodsp_c_sample> impl;
+  biodsp::BasicEcgPipeline<biodsp_c_sample, BIODSP_C_ECG_MAX_FS> impl;
   bool on_heap = false;
 };
 
 struct biodsp_emg {
-  biodsp::BasicEmgPipeline<biodsp_c_sample> impl;
+  biodsp::BasicEmgPipeline<biodsp_c_sample, BIODSP_C_EMG_MAX_FS> impl;
   bool on_heap = false;
 };
 
@@ -83,7 +83,7 @@ biodsp::EmgConfig to_emg(const biodsp_emg_config& c) {
 
 template <std::size_t Window>
 struct EegHandle : biodsp_eeg {
-  biodsp::EegPipeline<Window, biodsp_c_sample> impl;
+  biodsp::EegPipeline<Window, biodsp_c_sample, BIODSP_C_EEG_MAX_FS> impl;
 };
 
 // Calls f(handle) with the type that matches h->window.

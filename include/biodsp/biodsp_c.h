@@ -150,7 +150,10 @@ typedef struct biodsp_eeg_config {
  *
  * Define these for the library and the application alike:
  *   BIODSP_C_NO_HEAP           remove the *_create functions that allocate
- *   BIODSP_C_SINGLE_PRECISION  compute in float; this API still takes and returns double */
+ *   BIODSP_C_SINGLE_PRECISION  compute in float; this API still takes and returns double
+ *   BIODSP_C_ECG_MAX_FS, BIODSP_C_EMG_MAX_FS, BIODSP_C_EEG_MAX_FS
+ *       highest sample rate in Hz (whole number) that configs may ask for; a lower one
+ *       makes the handles smaller */
 #define BIODSP_STORAGE(name, bytes) \
   union {                           \
     unsigned char data[bytes];      \
@@ -159,20 +162,36 @@ typedef struct biodsp_eeg_config {
     void* align_pointer;            \
   } name
 
+#if !defined(BIODSP_C_ECG_MAX_FS)
+#define BIODSP_C_ECG_MAX_FS 2000
+#endif
+#if !defined(BIODSP_C_EMG_MAX_FS)
+#define BIODSP_C_EMG_MAX_FS 4096 /* also limits the RMS window to half as many samples */
+#endif
+#if !defined(BIODSP_C_EEG_MAX_FS)
+#define BIODSP_C_EEG_MAX_FS 4096
+#endif
+
+/* Samples each pipeline stores. */
+#define BIODSP_ECG_STORED_SAMPLES (29 * (BIODSP_C_ECG_MAX_FS) / 20 + 16)
+#define BIODSP_EMG_STORED_SAMPLES ((BIODSP_C_EMG_MAX_FS) + 2)
+#define BIODSP_EEG_STORED_SAMPLES(window) \
+  ((window) > ((BIODSP_C_EEG_MAX_FS) + 1) / 2 ? (window) : ((BIODSP_C_EEG_MAX_FS) + 1) / 2)
+
 #if defined(BIODSP_C_SINGLE_PRECISION)
 #define BIODSP_BANDPASS_STORAGE_SIZE 608
 #define BIODSP_NOTCH_STORAGE_SIZE 112
 #define BIODSP_ARTIFACT_STORAGE_SIZE 8320
-#define BIODSP_ECG_STORAGE_SIZE 14080
-#define BIODSP_EMG_STORAGE_SIZE 17408
-#define BIODSP_EEG_STORAGE_SIZE(window) (8448 + (window) * (12 + sizeof(size_t)))
+#define BIODSP_ECG_STORAGE_SIZE (2048 + 4 * BIODSP_ECG_STORED_SAMPLES)
+#define BIODSP_EMG_STORAGE_SIZE (1040 + 4 * BIODSP_EMG_STORED_SAMPLES)
+#define BIODSP_EEG_STORAGE_SIZE(window) (256 + 10 * (window) + 4 * BIODSP_EEG_STORED_SAMPLES(window))
 #else
 #define BIODSP_BANDPASS_STORAGE_SIZE 832
 #define BIODSP_NOTCH_STORAGE_SIZE 144
 #define BIODSP_ARTIFACT_STORAGE_SIZE 16512
-#define BIODSP_ECG_STORAGE_SIZE 26880
-#define BIODSP_EMG_STORAGE_SIZE 34048
-#define BIODSP_EEG_STORAGE_SIZE(window) (16672 + (window) * (24 + sizeof(size_t)))
+#define BIODSP_ECG_STORAGE_SIZE (2752 + 8 * BIODSP_ECG_STORED_SAMPLES)
+#define BIODSP_EMG_STORAGE_SIZE (1280 + 8 * BIODSP_EMG_STORED_SAMPLES)
+#define BIODSP_EEG_STORAGE_SIZE(window) (320 + 18 * (window) + 8 * BIODSP_EEG_STORED_SAMPLES(window))
 #endif
 
 BIODSP_API size_t biodsp_bandpass_size(void);

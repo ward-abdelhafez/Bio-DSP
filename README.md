@@ -117,6 +117,16 @@ biodsp::EegPipelineF<256> eeg;
 
 **Use `float` on chips without a double-precision FPU**, such as ESP32, ESP32-S3 and Cortex-M4F. On all 48 MIT-BIH records it finds and misses exactly as many beats as `double`. `SPEC.md` §1.1 lists its accuracy limits.
 
+**Set the highest sample rate you need** to save more memory. The defaults leave room for 2 kHz ECG and 4 kHz EMG and EEG:
+
+```cpp
+biodsp::BasicEcgPipeline<float, 250> ecg;   // up to 250 Hz
+biodsp::BasicEmgPipeline<float, 1000> emg;
+biodsp::EegPipelineF<256, 256> eeg;         // 256-sample window, up to 256 Hz
+```
+
+Results do not change. `configure()` returns `false` for a higher rate.
+
 From C, handles can live in memory you provide:
 
 ```c
@@ -128,23 +138,27 @@ biodsp_ecg_config_init(&cfg, sizeof cfg);
 biodsp_ecg_create_in(&h, &ecg_mem, sizeof ecg_mem, &cfg);
 ```
 
-Two macros help here. Define them for `src/biodsp_c.cpp` and your own code alike:
+These macros help here. Define them for `src/biodsp_c.cpp` and your own code alike:
 
 - `BIODSP_C_NO_HEAP` removes the functions that allocate.
 - `BIODSP_C_SINGLE_PRECISION` computes in `float`. The functions still take and return `double`.
+- `BIODSP_C_ECG_MAX_FS`, `BIODSP_C_EMG_MAX_FS` and `BIODSP_C_EEG_MAX_FS` set the highest sample rate, for example `-DBIODSP_C_ECG_MAX_FS=250`.
 
 Measured with `arm-none-eabi-g++` 13.2 for Cortex-M4F, shown as `double` / `float`:
 
 | Pipeline | RAM (object) | Stack, `process()` | Instructions per sample | Worst sample |
 | --- | ---: | ---: | ---: | ---: |
-| ECG | 26.6 / 13.9 KB | 0.9 / 0.7 KB | 7,400 / 3,200 | 91,000 / 21,000 |
-| EMG | 34.0 / 17.3 KB | 0.2 / 0.1 KB | 7,600 / 1,300 | 8,000 / 1,400 |
-| EEG, 128 samples | 20.2 / 10.4 KB | 3.3 / 1.7 KB | 6,200 / 1,600 | 344,000 / 41,000 |
-| EEG, 256 samples | 23.8 / 12.5 KB | 6.4 / 3.2 KB | 6,800 / 1,600 | 772,000 / 84,000 |
-| EEG, 512 samples | 31.0 / 16.6 KB | 12.5 / 6.3 KB | 7,100 / 1,600 | 1,717,000 / 173,000 |
-| EEG, 1024 samples | 45.3 / 24.8 KB | 24.8 / 12.4 KB | 7,000 / 1,500 | 3,787,000 / 357,000 |
+| ECG | 25.8 / 13.5 KB | 0.9 / 0.7 KB | 7,400 / 3,200 | 91,000 / 21,000 |
+| ECG, `MaxFs` 250 | **5.5 / 3.3 KB** | 0.9 / 0.7 KB | 7,500 / 3,200 | 91,000 / 21,000 |
+| EMG | 34.0 / 17.3 KB | 0.2 / 0.1 KB | 7,600 / 1,400 | 8,100 / 1,400 |
+| EMG, `MaxFs` 1000 | **9.2 / 5.0 KB** | 0.2 / 0.1 KB | 7,700 / 1,400 | 8,100 / 1,500 |
+| EEG, 128 samples | 18.9 / 9.7 KB | 3.3 / 1.7 KB | 6,200 / 1,600 | 344,000 / 41,000 |
+| EEG, 256 samples | 21.2 / 10.9 KB | 6.4 / 3.2 KB | 6,700 / 1,600 | 770,000 / 84,000 |
+| EEG, 256 samples, `MaxFs` 256 | **6.9 / 3.8 KB** | 6.4 / 3.2 KB | 6,700 / 1,600 | 770,000 / 84,000 |
+| EEG, 512 samples | 25.8 / 13.5 KB | 12.5 / 6.3 KB | 7,100 / 1,600 | 1,712,000 / 173,000 |
+| EEG, 1024 samples | 35.0 / 18.6 KB | 24.8 / 12.4 KB | 7,000 / 1,500 | 3,777,000 / 357,000 |
 
-1 KB = 1000 bytes. `configure()` needs up to 2.4 KB of stack. Code size with `-Os`, including math functions, is about 29 KB for ECG, 24 KB for EMG and 12 KB for EEG. Instruction counts come from an emulator. They are not timings: real chips take more than one cycle for many instructions.
+1 KB = 1000 bytes. `configure()` needs up to 2.4 KB of stack. Code size with `-Os`, including math functions, is about 29 KB for ECG, 25 KB for EMG and 12 KB for EEG. Instruction counts come from an emulator. They are not timings: real chips take more than one cycle for many instructions.
 
 - **Do not put a pipeline on the stack.** Make it global or `static`, or allocate it once at start-up. Static memory is limited on the original ESP32: `double` and `float` versions of all three pipelines together did not fit. Global pipelines have non-zero initial values, so their RAM size is also taken from flash.
 - **Check the stack before using EEG.** A default Arduino ESP32 loop task has 8 KB. In `double`, that leaves little room for the 256-sample window and is too small for larger ones.

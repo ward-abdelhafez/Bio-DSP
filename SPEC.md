@@ -26,6 +26,22 @@ Error grows as the passband edge gets low relative to `fs`: about `1e-5` at 5–
 
 Results are reproducible bit for bit only for the same machine code. Where the compiler may fuse multiply-adds (for example `-march=x86-64-v3`, Cortex-M7), even two pipelines in one program can differ in the last bits; build with `-ffp-contract=off` if that matters.
 
+### 1.2 Highest sample rate (`MaxFs`)
+
+The pipelines store fixed lengths of time, so their size depends on the highest sample rate they accept. That is a template parameter, a whole number of Hz:
+
+| Type | Default `MaxFs` | Allowed `MaxFs` |
+| --- | ---: | ---: |
+| `BasicEcgPipeline<T, MaxFs>` | 2000 | 50–2000 |
+| `BasicEmgPipeline<T, MaxFs>` | 4096 (`fs` still at most 4000) | 50–4096 |
+| `EegPipeline<Window, T, MaxFs>`, `EegPipelineF<Window, MaxFs>` | 4096 | 1 or more |
+
+- `configure()` returns `false` when `fs > MaxFs`.
+- The EMG RMS window can hold `MaxFs / 2` samples (rounded up). `configure()` returns `false` for a longer one.
+- `MaxFs` changes nothing else: results are the same as with the default, bit for bit where the compiler does not fuse multiply-adds (§1.1).
+- `EcgPipeline`, `EmgPipeline`, `EegPipeline<Window>` and their `F` versions use the defaults.
+- The C API sets it with macros (§4.1).
+
 ## 2. Allocation invariants
 
 | Phase | Heap allowed? |
@@ -256,7 +272,7 @@ struct EmgSample {
 Template `EegPipeline<Window>` with `Window` power of two, `32..1024`. Default type alias uses `256`.
 
 1. Artifact check; unusable samples (§2) → `0`.
-2. Push sample into a length-`Window` ring.
+2. Push sample into a ring that holds `Window` samples, or 0.5 s at `MaxFs` if that is longer. The flatline check uses the same ring.
 3. Every `hop` samples (default `Window/2`) once the window is full:
    - Copy oldest→newest into a work buffer and subtract its mean, so that electrode DC does not leak into delta through the window's main lobe.
    - Apply Hann: `w[i] = 0.5 * (1 - cos(2 π i / (Window - 1)))` (NumPy `hanning`).
@@ -321,7 +337,8 @@ Library: `libbiodsp.so` / `libbiodsp.a`
 - `*_destroy` accepts both kinds of handle. It frees only heap handles; caller memory can be reused afterwards.
 - `BIODSP_C_NO_HEAP` removes `*_create` and `*_create_with_config`, and the library then references no allocator.
 - `BIODSP_C_SINGLE_PRECISION` runs the `float` pipelines behind the same `double` interface, with the accuracy of §1.1. Inputs are range-checked before conversion.
-- Both macros must be defined for the library source and for the application. A shared library built with default settings always computes in `double`.
+- `BIODSP_C_ECG_MAX_FS`, `BIODSP_C_EMG_MAX_FS` and `BIODSP_C_EEG_MAX_FS` set `MaxFs` (§1.2) for the C handles. `BIODSP_*_STORAGE_SIZE` follow them. A config with a higher `fs` gets `BIODSP_ERR_INVALID_ARG`.
+- These macros must be defined alike for the library source and for the application. A shared library built with default settings always computes in `double` and accepts the default rates.
 
 Handles:
 
@@ -366,7 +383,7 @@ SOS coefficient arrays need not equal SciPy’s; time-domain output must.
 
 ### 6.1 ECG detection on real recordings
 
-`tests/validate_mitbih.py` scores the detector on the MIT-BIH Arrhythmia Database: first signal of each record, one-to-one matching within ±150 ms, first 2.5 s skipped, ventricular flutter segments excluded. `--float` scores the single-precision pipeline against the same limits. Records are downloaded from PhysioNet, verified against `tests/mitdb_sha256.txt`, and not committed.
+`tests/validate_mitbih.py` scores the detector on the MIT-BIH Arrhythmia Database: first signal of each record, one-to-one matching within ±150 ms, first 2.5 s skipped, ventricular flutter segments excluded. `--float` scores the single-precision pipeline against the same limits. Records are downloaded from PhysioNet, verified against `tests/mitdb_sha256.txt`, and not committed. `--max-fs` scores the pipeline with `MaxFs = 360`; it must meet the same limits.
 
 | Set | Sensitivity | Positive predictivity |
 | --- | --- | --- |
