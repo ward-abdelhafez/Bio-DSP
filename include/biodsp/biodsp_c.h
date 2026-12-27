@@ -122,50 +122,117 @@ typedef struct biodsp_eeg_config {
 #define BIODSP_EEG_CONFIG_V1_0_SIZE \
   (offsetof(biodsp_eeg_config, flatline_eps) + sizeof(double))
 
+/* Handles in caller-provided memory
+ *
+ * Each *_create_in() builds a handle inside `mem` and uses no heap. The memory must
+ * outlive the handle, must not be moved or copied, and must be aligned for double and
+ * int64_t. BIODSP_STORAGE() declares a suitable buffer:
+ *
+ *   static BIODSP_STORAGE(ecg_mem, BIODSP_ECG_STORAGE_SIZE);
+ *   biodsp_ecg_create_in(&h, &ecg_mem, sizeof ecg_mem, &cfg);
+ *
+ * Returns BIODSP_ERR_NOMEM if mem_size is too small and BIODSP_ERR_INVALID_ARG if mem is
+ * NULL or misaligned. The *_STORAGE_SIZE constants can grow in later versions; *_size()
+ * gives the exact need of the library actually linked. *_destroy() works on every handle
+ * and frees nothing here, so the memory can then be reused.
+ *
+ * Define these for the library and the application alike:
+ *   BIODSP_C_NO_HEAP           remove the *_create functions that allocate
+ *   BIODSP_C_SINGLE_PRECISION  compute in float; this API still takes and returns double */
+#define BIODSP_STORAGE(name, bytes) \
+  union {                           \
+    unsigned char data[bytes];      \
+    double align_double;            \
+    int64_t align_int64;            \
+    void* align_pointer;            \
+  } name
+
+#if defined(BIODSP_C_SINGLE_PRECISION)
+#define BIODSP_BANDPASS_STORAGE_SIZE 608
+#define BIODSP_NOTCH_STORAGE_SIZE 112
+#define BIODSP_ARTIFACT_STORAGE_SIZE 8320
+#define BIODSP_ECG_STORAGE_SIZE 13504
+#define BIODSP_EMG_STORAGE_SIZE 17408
+#define BIODSP_EEG_STORAGE_SIZE(window) (8448 + (window) * (12 + sizeof(size_t)))
+#else
+#define BIODSP_BANDPASS_STORAGE_SIZE 832
+#define BIODSP_NOTCH_STORAGE_SIZE 144
+#define BIODSP_ARTIFACT_STORAGE_SIZE 16512
+#define BIODSP_ECG_STORAGE_SIZE 25856
+#define BIODSP_EMG_STORAGE_SIZE 34048
+#define BIODSP_EEG_STORAGE_SIZE(window) (16672 + (window) * (24 + sizeof(size_t)))
+#endif
+
+BIODSP_API size_t biodsp_bandpass_size(void);
+BIODSP_API size_t biodsp_notch_size(void);
+BIODSP_API size_t biodsp_artifact_size(void);
+BIODSP_API size_t biodsp_ecg_size(void);
+BIODSP_API size_t biodsp_emg_size(void);
+/* 0 if window is not 128, 256, 512 or 1024. */
+BIODSP_API size_t biodsp_eeg_size(int window);
+
+BIODSP_API biodsp_status biodsp_bandpass_create_in(biodsp_bandpass** out, void* mem, size_t mem_size,
+                                                   double fs, double low_hz, double high_hz,
+                                                   int order);
+BIODSP_API biodsp_status biodsp_notch_create_in(biodsp_notch** out, void* mem, size_t mem_size,
+                                                double fs, double f0_hz, double q);
+BIODSP_API biodsp_status biodsp_artifact_create_in(biodsp_artifact** out, void* mem, size_t mem_size,
+                                                   size_t window, double rail, double flatline_eps);
+BIODSP_API biodsp_status biodsp_ecg_create_in(biodsp_ecg** out, void* mem, size_t mem_size,
+                                              const biodsp_ecg_config* cfg);
+BIODSP_API biodsp_status biodsp_emg_create_in(biodsp_emg** out, void* mem, size_t mem_size,
+                                              const biodsp_emg_config* cfg);
+BIODSP_API biodsp_status biodsp_eeg_create_in(biodsp_eeg** out, void* mem, size_t mem_size,
+                                              const biodsp_eeg_config* cfg);
+
 BIODSP_API const char* biodsp_version(void);
 
+/* These allocate the handle on the heap. */
+#if !defined(BIODSP_C_NO_HEAP)
 BIODSP_API biodsp_status biodsp_bandpass_create(biodsp_bandpass** out, double fs, double low_hz,
                                                 double high_hz, int order);
+BIODSP_API biodsp_status biodsp_notch_create(biodsp_notch** out, double fs, double f0_hz, double q);
+BIODSP_API biodsp_status biodsp_artifact_create(biodsp_artifact** out, size_t window, double rail,
+                                                double flatline_eps);
+BIODSP_API biodsp_status biodsp_ecg_create(biodsp_ecg** out, double fs, int enable_notch,
+                                           double notch_hz);
+BIODSP_API biodsp_status biodsp_ecg_create_with_config(biodsp_ecg** out, const biodsp_ecg_config* cfg);
+BIODSP_API biodsp_status biodsp_emg_create(biodsp_emg** out, double fs, double threshold,
+                                           int enable_notch, double notch_hz);
+BIODSP_API biodsp_status biodsp_emg_create_with_config(biodsp_emg** out, const biodsp_emg_config* cfg);
+BIODSP_API biodsp_status biodsp_eeg_create(biodsp_eeg** out, double fs, int window, int hop);
+BIODSP_API biodsp_status biodsp_eeg_create_with_config(biodsp_eeg** out, const biodsp_eeg_config* cfg);
+#endif
+
 BIODSP_API void biodsp_bandpass_destroy(biodsp_bandpass* h);
 BIODSP_API biodsp_status biodsp_bandpass_reset(biodsp_bandpass* h);
 BIODSP_API double biodsp_bandpass_process(biodsp_bandpass* h, double x);
 BIODSP_API biodsp_status biodsp_bandpass_process_block(biodsp_bandpass* h, const double* in,
                                                        double* out, size_t n);
 
-BIODSP_API biodsp_status biodsp_notch_create(biodsp_notch** out, double fs, double f0_hz, double q);
 BIODSP_API void biodsp_notch_destroy(biodsp_notch* h);
 BIODSP_API biodsp_status biodsp_notch_reset(biodsp_notch* h);
 BIODSP_API double biodsp_notch_process(biodsp_notch* h, double x);
 BIODSP_API biodsp_status biodsp_notch_process_block(biodsp_notch* h, const double* in, double* out,
                                                     size_t n);
 
-BIODSP_API biodsp_status biodsp_artifact_create(biodsp_artifact** out, size_t window, double rail,
-                                                double flatline_eps);
 BIODSP_API void biodsp_artifact_destroy(biodsp_artifact* h);
 BIODSP_API biodsp_status biodsp_artifact_reset(biodsp_artifact* h);
 BIODSP_API uint32_t biodsp_artifact_process(biodsp_artifact* h, double x);
 
 BIODSP_API biodsp_status biodsp_ecg_config_init(biodsp_ecg_config* cfg, size_t struct_size);
-BIODSP_API biodsp_status biodsp_ecg_create(biodsp_ecg** out, double fs, int enable_notch,
-                                           double notch_hz);
-BIODSP_API biodsp_status biodsp_ecg_create_with_config(biodsp_ecg** out, const biodsp_ecg_config* cfg);
 BIODSP_API void biodsp_ecg_destroy(biodsp_ecg* h);
 BIODSP_API biodsp_status biodsp_ecg_reset(biodsp_ecg* h);
 BIODSP_API biodsp_status biodsp_ecg_process(biodsp_ecg* h, double x, biodsp_ecg_sample* out);
 BIODSP_API int biodsp_ecg_notch_active(const biodsp_ecg* h);
 
 BIODSP_API biodsp_status biodsp_emg_config_init(biodsp_emg_config* cfg, size_t struct_size);
-BIODSP_API biodsp_status biodsp_emg_create(biodsp_emg** out, double fs, double threshold,
-                                           int enable_notch, double notch_hz);
-BIODSP_API biodsp_status biodsp_emg_create_with_config(biodsp_emg** out, const biodsp_emg_config* cfg);
 BIODSP_API void biodsp_emg_destroy(biodsp_emg* h);
 BIODSP_API biodsp_status biodsp_emg_reset(biodsp_emg* h);
 BIODSP_API biodsp_status biodsp_emg_process(biodsp_emg* h, double x, biodsp_emg_sample* out);
 BIODSP_API int biodsp_emg_notch_active(const biodsp_emg* h);
 
 BIODSP_API biodsp_status biodsp_eeg_config_init(biodsp_eeg_config* cfg, size_t struct_size);
-BIODSP_API biodsp_status biodsp_eeg_create(biodsp_eeg** out, double fs, int window, int hop);
-BIODSP_API biodsp_status biodsp_eeg_create_with_config(biodsp_eeg** out, const biodsp_eeg_config* cfg);
 BIODSP_API void biodsp_eeg_destroy(biodsp_eeg* h);
 BIODSP_API biodsp_status biodsp_eeg_reset(biodsp_eeg* h);
 BIODSP_API biodsp_status biodsp_eeg_process(biodsp_eeg* h, double x, biodsp_eeg_sample* out);

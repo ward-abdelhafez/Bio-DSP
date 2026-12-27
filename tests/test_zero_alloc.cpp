@@ -114,6 +114,15 @@ int main() {
 
   g_allocs.store(0);
   g_count.store(true);
+  static BIODSP_STORAGE(static_mem, BIODSP_EMG_STORAGE_SIZE);
+  biodsp_emg* c_static = nullptr;
+  biodsp_emg_config c_static_cfg;
+  if (biodsp_emg_config_init(&c_static_cfg, sizeof c_static_cfg) != BIODSP_OK ||
+      biodsp_emg_create_in(&c_static, &static_mem, sizeof static_mem, &c_static_cfg) != BIODSP_OK) {
+    std::cerr << "C API create_in failed\n";
+    return 1;
+  }
+  biodsp_emg_destroy(c_static);
   for (int i = 0; i < 4000; ++i) {
     // Include the artifact, lead-off/relearn and searchback paths of the detector.
     const double clean = ecg_gen.next();

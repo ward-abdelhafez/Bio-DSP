@@ -11,7 +11,7 @@ This document is the v1 contract for the C++20 headers, the C99 ABI, filter/pipe
 
 ### 1.1 Sample type
 
-The default sample type is **`double`**, and every v1.0 name (`EcgPipeline`, `EegPipeline<256>`, `ButterworthBandpass`, ...) still means `double`, with unchanged results. The C API is `double` only.
+The default sample type is **`double`**, and every v1.0 name (`EcgPipeline`, `EegPipeline<256>`, `ButterworthBandpass`, ...) still means `double`, with unchanged results. The C API takes and returns `double`; it can be built to compute in `float` (§4.1).
 
 `float` is available for chips without a double-precision FPU: `EcgPipelineF`, `EmgPipelineF`, `EegPipelineF<Window>`, or `Basic*<float>` for the filters. In a `float` pipeline:
 
@@ -267,20 +267,31 @@ Implementation: `src/biodsp_c.cpp`
 Library: `libbiodsp.so` / `libbiodsp.a`
 
 - Opaque handles, `biodsp_status` enum (`BIODSP_OK = 0`).
-- Create functions allocate the C++ object; destroy frees it. Every create sets `*out = NULL` before validating arguments.
+- `*_create` functions allocate the C++ object; destroy frees it. `*_create_in` uses caller memory (§4.1). Every create sets `*out = NULL` before validating arguments.
 - `biodsp_*_process` is one sample in, one sample/struct out.
 - Structs are standard-layout, `double` / `int32` / `int64` fields, suitable for `ctypes`.
 - No C++ types in the header. Compiles as C99.
 - ECG, EMG and EEG config structs start with `struct_size`. Fields are only ever appended. The v1.0 sizes are `BIODSP_ECG_CONFIG_V1_0_SIZE`, `BIODSP_EMG_CONFIG_V1_0_SIZE` and `BIODSP_EEG_CONFIG_V1_0_SIZE`.
 - `biodsp_*_config_init(cfg, struct_size)` writes defaults and returns `biodsp_status`. It never writes beyond `struct_size`.
 - `biodsp_*_create_with_config` accepts any `struct_size >=` the v1.0 size and uses defaults for fields the caller's struct lacks. The older `*_create` helpers remain and use the same defaults.
-- `biodsp_eeg_create` / `create_with_config` return `BIODSP_ERR_NOMEM` if the pipeline allocation fails.
+- `biodsp_eeg_create` / `create_with_config` return `BIODSP_ERR_NOMEM` if the allocation fails.
 - Config exposes passband, order, notch, `rail` and `flatline_eps`. EMG also exposes RMS/onset/offset windows and threshold. EEG exposes window, hop, rail and flatline epsilon.
 - Default ECG/EMG rail remains `5.0`; callers with ADC counts or microvolts must set `rail`.
 - `biodsp_ecg_notch_active` / `biodsp_emg_notch_active` report whether the notch is running.
 - An EEG handle stores only the requested window size.
 - The shared library exports `biodsp_*` symbols only. `SOVERSION` is 1. Static consumers define `BIODSP_STATIC` (CMake does this) so Windows headers do not `dllimport`.
 - Installed and in-tree CMake targets are `biodsp::biodsp`, `biodsp::biodsp_static` and `biodsp::biodsp_headers`. The package config adds the C++ runtime (libc++ on Apple platforms or with `-stdlib=libc++`, otherwise libstdc++) so a C-only project can link the static library.
+
+### 4.1 Handles without a heap
+
+- `biodsp_*_create_in(out, mem, mem_size, ...)` builds the handle at `mem` and allocates nothing. ECG, EMG and EEG take a config struct; the filters and artifact detector take the same arguments as `*_create`.
+- `mem` must be aligned for `double`, `int64_t` and pointers, must outlive the handle, and must not be moved or copied. `BIODSP_STORAGE(name, bytes)` declares such a buffer.
+- `BIODSP_ERR_NOMEM`: `mem_size` is too small. `BIODSP_ERR_INVALID_ARG`: `mem` is `NULL` or misaligned, or the configuration is invalid. `*out` is `NULL` after any failure.
+- `BIODSP_*_STORAGE_SIZE` are compile-time sizes, checked by `static_assert` in the library. They may grow in later versions. `biodsp_*_size()` returns the exact size at run time (`biodsp_eeg_size` returns 0 for an unsupported window).
+- `*_destroy` accepts both kinds of handle. It frees only heap handles; caller memory can be reused afterwards.
+- `BIODSP_C_NO_HEAP` removes `*_create` and `*_create_with_config`, and the library then references no allocator.
+- `BIODSP_C_SINGLE_PRECISION` runs the `float` pipelines behind the same `double` interface, with the accuracy of §1.1. Inputs are range-checked before conversion.
+- Both macros must be defined for the library source and for the application. A shared library built with default settings always computes in `double`.
 
 Handles:
 

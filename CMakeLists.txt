@@ -113,6 +113,19 @@ if(BIODSP_BUILD_TESTS)
   biodsp_apply_flags(biodsp_zero_alloc)
   add_test(NAME biodsp_zero_alloc COMMAND biodsp_zero_alloc)
 
+  # The heap-free C API: library source and application compiled together, as on an MCU.
+  foreach(precision double float)
+    set(t biodsp_c_static_${precision})
+    add_executable(${t} tests/test_c_static.c src/biodsp_c.cpp)
+    target_link_libraries(${t} PRIVATE biodsp_headers)
+    target_compile_definitions(${t} PRIVATE BIODSP_STATIC BIODSP_C_NO_HEAP)
+    if(precision STREQUAL "float")
+      target_compile_definitions(${t} PRIVATE BIODSP_C_SINGLE_PRECISION)
+    endif()
+    biodsp_apply_flags(${t})
+    add_test(NAME ${t} COMMAND ${t})
+  endforeach()
+
   # The input guard must survive the flag users are most likely to add on an MCU.
   add_executable(biodsp_fast_math tests/test_fast_math.cpp)
   target_include_directories(biodsp_fast_math PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)

@@ -13,7 +13,7 @@ License: MIT.
 ```
 include/biodsp/     Header-only C++20 core (filters, ring buffers, ECG/EMG/EEG)
 include/biodsp/biodsp_c.h
-src/biodsp_c.cpp    C99 opaque handles (heap only at create/destroy)
+src/biodsp_c.cpp    C99 opaque handles (heap optional)
 apps/biodsp_cli.cpp CSV / synthetic streaming CLI
 tests/              Unit tests, zero-allocation check, SciPy, MIT-BIH and microcontroller validation
 examples/           Arduino sketch that times the pipelines on your board
@@ -104,7 +104,7 @@ After `cmake --install`, CMake projects can use `find_package(biodsp)` and link 
 
 ## Microcontrollers
 
-Add `include/` to the include path and compile with C++20; `-fno-exceptions -fno-rtti` is supported. The C++ classes use no heap. The C API allocates once, in `*_create`.
+Add `include/` to the include path and compile with C++20; `-fno-exceptions -fno-rtti` is supported. The C++ classes use no heap. The C API allocates once, in `*_create`, or not at all (see below).
 
 Every pipeline comes in `double` (the default) and `float`:
 
@@ -114,6 +114,22 @@ biodsp::EegPipelineF<256> eeg;
 ```
 
 **Use `float` on chips without a double-precision FPU**, such as ESP32, ESP32-S3 and Cortex-M4F. On all 48 MIT-BIH records it finds and misses exactly as many beats as `double`. `SPEC.md` §1.1 lists its accuracy limits.
+
+From C, handles can live in memory you provide:
+
+```c
+static BIODSP_STORAGE(ecg_mem, BIODSP_ECG_STORAGE_SIZE);
+
+biodsp_ecg* h;
+biodsp_ecg_config cfg;
+biodsp_ecg_config_init(&cfg, sizeof cfg);
+biodsp_ecg_create_in(&h, &ecg_mem, sizeof ecg_mem, &cfg);
+```
+
+Two macros help here. Define them for `src/biodsp_c.cpp` and your own code alike:
+
+- `BIODSP_C_NO_HEAP` removes the functions that allocate.
+- `BIODSP_C_SINGLE_PRECISION` computes in `float`. The functions still take and return `double`.
 
 Measured with `arm-none-eabi-g++` 13.2 for Cortex-M4F, shown as `double` / `float`:
 

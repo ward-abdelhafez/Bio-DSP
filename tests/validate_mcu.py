@@ -90,6 +90,19 @@ def check_target(name: str, host_text: str, work: Path) -> list[str]:
     log.append(f"[{name}] unit tests in QEMU: {units.strip().splitlines()[-1]}")
 
     strict = ["-fno-exceptions", "-fno-rtti"]
+    for precision, define in (("double", []), ("float", ["-DBIODSP_C_SINGLE_PRECISION"])):
+        defs = ["-DBIODSP_STATIC", "-DBIODSP_C_NO_HEAP", *define]
+        test_c, lib = work / f"{name}-c-{precision}.o", work / f"{name}-clib-{precision}.o"
+        sh(["arm-none-eabi-gcc", "-std=c99", "-O2", *WARN, *flags, *defs, f"-I{ROOT / 'include'}",
+            "-c", ROOT / "tests" / "test_c_static.c", "-o", test_c])
+        sh(["arm-none-eabi-g++", "-std=c++20", "-O2", *WARN, *flags, *defs, *strict, f"-I{ROOT / 'include'}",
+            "-c", ROOT / "src" / "biodsp_c.cpp", "-o", lib])
+        heap = [s for s in sh(["arm-none-eabi-nm", "-u", lib]).split() if s.startswith(("_Zn", "_Zd", "malloc", "free"))]
+        if heap:
+            raise RuntimeError(f"{name}: BIODSP_C_NO_HEAP library still refers to {heap}")
+        result = qemu(machine, arm_build(work / f"{name}-c-{precision}.elf", flags, [test_c, lib], strict))
+        log.append(f"[{name}] C API without heap, {precision}: {result.strip().splitlines()[-1]}")
+
     out, beats, sizes = parse(qemu(machine, arm_build(work / f"{name}-parity.elf", flags, [MCU / "parity.cpp"], strict), count=True))
     ref, ref_beats, ref_sizes = parse(host_text)
     if out.keys() != ref.keys() or not all(s[0] == 1 for s in [*sizes.values(), *ref_sizes.values()]):
