@@ -18,9 +18,12 @@ struct MultiEegConfig {
   std::size_t hop = 0;  // 0 => Window/2
   double rail = 1.0e3;
   double flatline_eps = 1.0e-9;
-  // false: every channel gets its spectrum on the same frame. true: channel pairs take
-  // turns, which lowers the worst-case work per frame, but their windows then end up to
-  // one hop apart.
+  // false: every channel gets its spectrum on the same frame, from the same window.
+  // true: channel pairs (0 and 1, 2 and 3, ...) take turns, which lowers the worst-case
+  // work per frame. Windows of different pairs then end at different times, less than one
+  // hop apart, and bands[] holds each pair's latest spectrum. Waiting until every channel
+  // has been ready does not line them up. Keep this false for features that compare
+  // channels at the same instant, such as asymmetry or spatial maps.
   bool spread_ffts = false;
 };
 
@@ -28,7 +31,7 @@ template <typename T, std::size_t Channels>
 struct BasicMultiEegSample {
   std::array<BasicEegBandPowers<T>, Channels> bands{};
   std::array<std::uint32_t, Channels> artifacts{};
-  std::array<bool, Channels> spectrum_ready{};
+  std::array<bool, Channels> spectrum_ready{};  // true on the frame where bands[c] was updated
   std::int64_t sample_index = -1;
 };
 

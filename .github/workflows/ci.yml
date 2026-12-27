@@ -135,7 +135,8 @@ jobs:
         uses: arduino/arduino-lint-action@v2
         with:
           compliance: strict
-          library-manager: submit
+          # Not "submit": that fails once the Library Manager lists Bio-DSP.
+          library-manager: false
 
       - name: Build the examples
         run: |

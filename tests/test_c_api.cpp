@@ -8,7 +8,7 @@
 
 int test_c_api() {
   const int start = g_failures;
-  EXPECT_TRUE(std::strcmp(biodsp_version(), "1.2.1") == 0);
+  EXPECT_TRUE(std::strcmp(biodsp_version(), "1.3.0") == 0);
 
   biodsp_bandpass* bp = nullptr;
   EXPECT_EQ(biodsp_bandpass_create(&bp, 250.0, 5.0, 15.0, 2), BIODSP_OK);
