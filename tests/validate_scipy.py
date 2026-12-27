@@ -290,6 +290,8 @@ def check_ecg(cli: Path) -> None:
     print(f"ECG detection rate: {rate:.3f}  median |dt|: {med:.2f} ms  peaks={len(det)}")
     if rate < 0.95:
         raise SystemExit(f"ECG detection rate too low: {rate}")
+    if len(det) - matched > 0:
+        raise SystemExit(f"ECG false detections: {len(det) - matched}")
     if med > 20.0:
         raise SystemExit(f"ECG timing error too high: {med} ms")
 

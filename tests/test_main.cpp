@@ -8,6 +8,7 @@ int main() {
   test_filters();
   test_artifact();
   test_ecg();
+  test_ecg_robust();
   test_emg();
   test_eeg();
   test_c_api();

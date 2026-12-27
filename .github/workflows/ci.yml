@@ -45,6 +45,15 @@ jobs:
       - name: SciPy numerical validation
         run: python tests/validate_scipy.py --cli build/biodsp_cli --lib build/libbiodsp.so
 
+      - name: Cache MIT-BIH records
+        uses: actions/cache@v4
+        with:
+          path: build/mitdb
+          key: mitdb-${{ hashFiles('tests/mitdb_sha256.txt') }}
+
+      - name: MIT-BIH beat detection (subset)
+        run: python tests/validate_mitbih.py --exe build/biodsp_ecg_rpeaks
+
       - name: Benchmarks
         run: |
           ./build/biodsp_bench --json bench/results.json

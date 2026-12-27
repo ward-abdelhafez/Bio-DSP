@@ -60,6 +60,10 @@ ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1:print_
 python3 -m pip install -r requirements.txt
 python3 tests/validate_scipy.py --cli build/biodsp_cli --lib build/libbiodsp.so
 
+# ECG detection on MIT-BIH (downloads records from physionet.org on first use)
+python3 tests/validate_mitbih.py          # CI subset
+python3 tests/validate_mitbih.py --all    # all 48 records; run when the detector changes
+
 # Benchmarks
 ./build/biodsp_bench --json bench/results.json
 python3 bench/bench_python.py --cpp-json bench/results.json --out bench/results_compare.json
@@ -95,6 +99,7 @@ Required flags for every C++ target: `-Wall -Wextra -Wpedantic`. CI also passes 
 - Notch matches `scipy.signal.iirnotch` with the same bound.
 - EEG Hann + radix-2 FFT band powers match the definition in `SPEC.md` within `1e-8` relative+absolute.
 - ECG R-peak times on clean synthetic ECG: median absolute error `<= 20 ms` after delay compensation; HR within `2 BPM` once locked; RMSSD within `5 ms` on the validation recording.
+- ECG detection on MIT-BIH meets the limits in `SPEC.md` §6.1. Synthetic ECG alone is not evidence that a detector change is good.
 
 If you change filter math, update `SPEC.md` **and** `tests/validate_scipy.py` in the same PR.
 
@@ -109,6 +114,7 @@ Copy this into the PR body and tick every item:
 - [ ] `ctest` passes in Release
 - [ ] `ctest` passes under ASan + UBSan with zero sanitizer reports
 - [ ] `python3 tests/validate_scipy.py` passes
+- [ ] ECG detector changed: `python3 tests/validate_mitbih.py --all` passes, results in the PR body
 - [ ] Benchmarks still run (`biodsp_bench` and `bench/bench_python.py`)
 - [ ] README benchmark table updated if performance-facing code changed
 - [ ] No secrets, no generated `build/` artifacts

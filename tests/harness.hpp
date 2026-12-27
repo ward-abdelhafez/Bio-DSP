@@ -34,6 +34,7 @@ int test_ring_buffer();
 int test_filters();
 int test_artifact();
 int test_ecg();
+int test_ecg_robust();
 int test_emg();
 int test_eeg();
 int test_c_api();

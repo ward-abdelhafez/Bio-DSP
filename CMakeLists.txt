@@ -55,6 +55,7 @@ if(BIODSP_BUILD_TESTS)
     tests/test_filters.cpp
     tests/test_artifact.cpp
     tests/test_ecg.cpp
+    tests/test_ecg_robust.cpp
     tests/test_emg.cpp
     tests/test_eeg.cpp
     tests/test_c_api.cpp
@@ -69,6 +70,11 @@ if(BIODSP_BUILD_TESTS)
   target_link_libraries(biodsp_zero_alloc PRIVATE biodsp_headers)
   biodsp_apply_flags(biodsp_zero_alloc)
   add_test(NAME biodsp_zero_alloc COMMAND biodsp_zero_alloc)
+
+  # Used by tests/validate_mitbih.py, which needs network access and is not a ctest.
+  add_executable(biodsp_ecg_rpeaks tests/ecg_rpeaks.cpp)
+  target_link_libraries(biodsp_ecg_rpeaks PRIVATE biodsp_headers)
+  biodsp_apply_flags(biodsp_ecg_rpeaks)
 endif()
 
 if(BIODSP_BUILD_BENCH)

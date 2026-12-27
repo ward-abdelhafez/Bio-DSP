@@ -77,7 +77,12 @@ int main() {
   g_allocs.store(0);
   g_count.store(true);
   for (int i = 0; i < 4000; ++i) {
-    const double xe = ecg_gen.next();
+    // Include the artifact, lead-off/relearn and searchback paths of the detector.
+    const double clean = ecg_gen.next();
+    const double xe = (i >= 1500 && i < 2500) ? 0.0
+                      : (i % 997 == 0)        ? 40.0
+                      : (i / 200 % 7 == 3)    ? 0.35 * clean
+                                              : clean;
     const double xm = emg_gen.next();
     const double xg = eeg_gen.next();
     volatile double y1 = bp.process(xe);

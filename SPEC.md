@@ -127,7 +127,7 @@ Flags (bitmask):
 
 Streaming Pan-Tompkins, per sample:
 
-1. Artifact check on the raw sample; non-finite → `0`.
+1. Artifact check on the raw sample. The first finite sample is taken as the electrode/ADC offset and subtracted from all input; non-finite → `0` after offset removal. `filtered` therefore equals the filter output of `x − x[0]`.
 2. Optional 50/60 Hz notch (default **on**, `f0 = 50 Hz`, `Q = 30`).
 3. Butterworth bandpass `5–15 Hz`, order `N = 2` (two SOS). If `fs` is too low for 15 Hz, high cut is clamped to `0.4 * fs`.
 4. Derivative (Pan-Tompkins 5-point):
@@ -135,18 +135,25 @@ Streaming Pan-Tompkins, per sample:
    `d[n] = (2 x[n] + x[n-1] − x[n-3] − 2 x[n-4]) / 8`
 
 5. Squaring: `s[n] = d[n]^2`.
-6. Moving-window integration, window `round(0.150 * fs)` samples, running sum / length.
-7. Adaptive thresholding:
-   - MWI local peak at `n-1` when `mwi[n-1] > mwi[n-2]` and `mwi[n-1] >= mwi[n]`.
-   - Refractory: `round(0.200 * fs)` samples since last accepted R.
-   - Learning: first `2.0 s`, track `mwi_max`. Then `SPKI = 0.25 * mwi_max`, `NPKI = 0.05 * mwi_max`.
+6. Moving-window integration (MWI), window `round(0.150 * fs)` samples, running sum / length.
+7. Peak picking and adaptive thresholding:
+   - Refractory `R = round(0.200 * fs)` samples.
+   - An MWI maximum becomes a **peak** once the MWI has fallen to half its height, or `R` samples have passed without a higher value. Ripples on one QRS plateau are thus a single peak. Its slope is `max |d|` over the 150 ms ending at the peak.
+   - Learning: over the first `2.0 s`, `m = max(MWI)`; then `SPKI = 0.5 m`, `NPKI = 0.05 m`. If `m = 0`, learning repeats. No beats are reported while learning.
    - `THRESHOLD1 = NPKI + 0.25 * (SPKI − NPKI)`, `THRESHOLD2 = 0.5 * THRESHOLD1`.
-   - Peak `> THRESHOLD1` and outside refractory → QRS candidate.
-   - Else peak updates `NPKI = 0.125 * peak + 0.875 * NPKI`.
-   - On QRS: `SPKI = 0.125 * peak + 0.875 * SPKI`.
-   - Searchback: if time since last QRS `> 1.66 * mean_RR` and a peak `> THRESHOLD2` exists, accept it.
-8. R location: on QRS accept, search the **notch-filtered** history (or NaN-guarded raw if the notch is disabled) for the maximum of a 3-sample moving average in the last `round(0.200 * fs)` samples. That index is the reported R peak (compensates MWI/derivative/filter delay). Bandpass `argmax |bp|` is not used because the filtered crest can sit on the S wave.
-9. RR interval stored in a ring of capacity **32**. Need `>= 2` RR for BPM, `>= 3` RR for RMSSD/SDNN.
+   - Same beat: a peak whose MWI index **or** R index is within `R` of the last QRS is discarded and updates nothing.
+   - T wave: a peak within `360 ms` of the last QRS (MWI index) whose slope is below half that QRS's slope is a noise peak and never a searchback candidate.
+   - Any other peak `> THRESHOLD1` is a QRS: `SPKI += 0.125 * (min(peak, 4 SPKI) − SPKI)`. The clamp bounds the effect of a single artifact.
+   - Remaining peaks are noise: `NPKI += 0.125 * (min(peak, SPKI) − NPKI)`. The highest since the last QRS (T waves excluded) is the searchback candidate.
+   - Searchback, evaluated every sample: if the time since the last QRS exceeds `1.66 * mean_RR` and the candidate is `> THRESHOLD2`, accept it with gain `0.25` in place of `0.125`. The reported R is the candidate's own.
+   - Silence: after `4 s` without a QRS, `SPKI` and `NPKI` halve, and again every further second, until a QRS is accepted.
+   - Lead off: once the `Flatline` flag has been set for `1.5 s`, the filters and detector are held in reset (`filtered = integrated = 0`). When the signal returns, the offset is taken afresh and learning restarts. BPM/HRV values are held.
+8. R location, for a peak at MWI index `p`: over the notch-filtered trace (offset-removed input if the notch is off) in `[p − R, p]`, take a 3-sample moving average and subtract the window mean. R is the maximum, unless the minimum is more than `1.25` times larger in magnitude (inverted lead, negative QRS), in which case R is the minimum. Bandpass `argmax |bp|` is not used because the filtered crest can sit on the S wave.
+9. RR interval stored in a ring of capacity **32**. Need `>= 2` RR for BPM, `>= 3` RR for RMSSD/SDNN. An interval is not stored if it is longer than `4 s` or spans a lead-off period.
+
+Guarantees: `r_index` is strictly increasing, by at least `R` samples. A beat is reported when its MWI peak is confirmed, typically about 200 ms after R; a searchback beat is reported later. `r_index`, not the reporting sample, is the beat time.
+
+Limitations: with an attached lead that carries only noise (asystole), the silence rule eventually lowers the thresholds to the noise and false beats appear (about 10 s at 40 dB SNR). RR intervals are not screened for ectopic beats, so RMSSD/SDNN are not normal-to-normal statistics.
 
 Definitions (RR in milliseconds):
 
@@ -276,11 +283,20 @@ Validation script: `tests/validate_scipy.py`. Fixed seeds. Signals are realistic
 | Notch 50 and 60 Hz | `scipy.signal.iirnotch` + `lfilter` | max abs error `<= 1e-9` after `fs` settle samples |
 | EMG RMS envelope | same bandpass + `numpy` sliding RMS of `|x|` | max abs error `<= 1e-8` after settle |
 | EEG band powers | NumPy Hann + `rfft` with the bin rules in §3.9 | max abs `<= 1e-8` and relative `<= 1e-8` on absolute powers |
-| ECG R-peak timing | generator ground truth | median `|dt| <= 20 ms`, detection rate `>= 0.95` on the clean+noise validation clip |
+| ECG R-peak timing | generator ground truth | median `|dt| <= 20 ms`, detection rate `>= 0.95` and no false detections on the clean+noise validation clip |
 | ECG HR | `60000 / mean(RR_true)` | `|BPM - truth| <= 2` after lock |
 | ECG RMSSD | RMSSD of ground-truth RR | `|RMSSD - truth| <= 5 ms` on the validation clip |
 
 SOS coefficient arrays need not equal SciPy’s; time-domain output must.
+
+### 6.1 ECG detection on real recordings
+
+`tests/validate_mitbih.py` scores the detector on the MIT-BIH Arrhythmia Database: first signal of each record, one-to-one matching within ±150 ms, first 2.5 s skipped, ventricular flutter segments excluded. Records are downloaded from PhysioNet, verified against `tests/mitdb_sha256.txt`, and not committed.
+
+| Set | Sensitivity | Positive predictivity |
+| --- | --- | --- |
+| All 48 records (`--all`) | `>= 99.6 %` | `>= 99.7 %` |
+| CI subset (10 mostly difficult records) | `>= 99.2 %` | `>= 99.1 %` |
 
 ## 7. Benchmarks
 
