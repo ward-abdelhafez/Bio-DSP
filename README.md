@@ -1,6 +1,10 @@
 # Bio-DSP
 
-Zero-allocation, real-time streaming DSP for ECG, EMG, and EEG. The same C++20 headers run on desktop (CLI, tests, Python `ctypes`) and on MCU-class targets (ESP32 / Arduino / STM32). A thin C99 ABI wraps the filters and pipelines.
+Zero-allocation, real-time streaming DSP for ECG, EMG, and EEG. The same C++20 headers serve desktop (CLI, tests, Python `ctypes`) and microcontrollers. A thin C99 ABI wraps the filters and pipelines.
+
+**Microcontroller status:** built for ESP32 and Arm Cortex-M in CI, with the unit tests passing on emulated Cortex-M4F and Cortex-M7. **Not yet run or timed on real hardware.** If you have a board, see [Microcontrollers](#microcontrollers).
+
+Not a medical device: do not use it for diagnosis or patient monitoring.
 
 License: MIT.
 
@@ -11,7 +15,8 @@ include/biodsp/     Header-only C++20 core (filters, ring buffers, ECG/EMG/EEG)
 include/biodsp/biodsp_c.h
 src/biodsp_c.cpp    C99 opaque handles (heap only at create/destroy)
 apps/biodsp_cli.cpp CSV / synthetic streaming CLI
-tests/              Unit tests, zero-allocation check, SciPy validation
+tests/              Unit tests, zero-allocation check, SciPy, MIT-BIH and microcontroller validation
+examples/           Arduino sketch that times the pipelines on your board
 bench/              C++ vs Python streaming latency and throughput
 SPEC.md             API, math, tolerances, allocation invariants
 AGENTS.md           Shared contract for Grok Build and Claude Code
@@ -69,7 +74,6 @@ gc.fs = 256.0;
 eeg.configure(gc);
 ```
 
-MCU projects can add `include/` and compile with `-std=c++20 -fno-exceptions -fno-rtti`.
 
 ## C99 quick start
 
@@ -83,7 +87,52 @@ biodsp_ecg_process(h, sample, &s);
 biodsp_ecg_destroy(h);
 ```
 
+The default rail is ±5.0, so set it when your input is in ADC counts or microvolts. Otherwise every large sample is flagged as saturated:
+
+```c
+biodsp_ecg_config cfg;
+biodsp_ecg_config_init(&cfg, sizeof cfg);
+cfg.fs = 360.0;
+cfg.notch_hz = 60.0;
+cfg.rail = 2047.0;
+biodsp_ecg_create_with_config(&h, &cfg);
+```
+
 Python `ctypes` can load `libbiodsp.so` and call the same symbols.
+
+After `cmake --install`, CMake projects can use `find_package(biodsp)` and link `biodsp::biodsp` (shared), `biodsp::biodsp_static` or `biodsp::biodsp_headers` (C++ only).
+
+## Microcontrollers
+
+Add `include/` to the include path and compile with C++20; `-fno-exceptions -fno-rtti` is supported. The C++ classes use no heap. The C API allocates once, in `*_create`.
+
+Measured with `arm-none-eabi-g++` 13.2 for Cortex-M4F:
+
+| Pipeline | RAM (object) | Stack, `process()` | Stack, `configure()` | Code (`-Os`) |
+| --- | ---: | ---: | ---: | ---: |
+| ECG | 25.7 KB | 0.4 KB | 2.3 KB | 27.5 KB |
+| EMG | 33.9 KB | 0.2 KB | 2.3 KB | 24.2 KB |
+| EEG, 128 samples | 20.2 KB | 3.3 KB | 0.1 KB | |
+| EEG, 256 samples | 23.8 KB | 6.4 KB | 0.1 KB | 12.8 KB |
+| EEG, 512 samples | 30.9 KB | 12.5 KB | 0.1 KB | |
+| EEG, 1024 samples | 45.3 KB | 24.8 KB | 0.1 KB | |
+
+(1 KB = 1000 bytes. Code includes the math functions each pipeline pulls in.)
+
+- **Do not put a pipeline on the stack.** Make it global or `static`. Global pipelines have non-zero initial values, so their RAM size is also taken from flash.
+- **Check the stack before using EEG.** A default 8 KB Arduino ESP32 loop task leaves little room for the 256-sample window and is too small for larger ones.
+- **All arithmetic is `double`.** ESP32, ESP32-S3 and Cortex-M4F do it in software. Whether each pipeline keeps up on those chips is not yet measured.
+- **Results match desktop** to within 1e-14 on emulated Cortex-M4F and Cortex-M7, with every R peak at the same sample. `tests/validate_mcu.py` checks this in CI.
+
+### Have a board?
+
+`examples/board_benchmark` times every pipeline with synthetic input, so no sensor is needed. From the repository root, for an ESP32:
+
+```bash
+arduino-cli compile --fqbn esp32:esp32:esp32 --build-property "compiler.cpp.extra_flags=-I$PWD/include" --upload --port /dev/ttyUSB0 examples/board_benchmark
+```
+
+Please paste the serial output into a **Board report** issue.
 
 ## Build and test
 
@@ -100,6 +149,7 @@ ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
 python3 -m pip install -r requirements.txt
 python3 tests/validate_scipy.py --cli build/biodsp_cli --lib build/libbiodsp.so
 python3 tests/validate_mitbih.py --all   # downloads MIT-BIH from physionet.org
+python3 tests/validate_mcu.py            # needs arm-none-eabi-g++ and qemu-system-arm
 ```
 
 CLI:
@@ -112,26 +162,38 @@ CLI:
 ./build/biodsp_cli notch --fs 250 --freq 50 --input samples.csv
 ```
 
-CSV input is one sample per line (an optional header is skipped).
+CSV input is one sample per line, or comma-separated rows such as `timestamp,value`. The last field is used unless `--column N` (0-based) is given. A header is skipped.
 
 ## Benchmarks
 
-Measured on one machine:
+Measured on one desktop-class machine. These numbers say nothing about microcontroller speed.
 
-- CPU: Intel Xeon Processor, 4 vCPU, KVM guest
+- CPU: Intel Xeon Processor @ 2.10GHz, 4 vCPU, KVM guest
 - OS: Linux 6.18.44 x86_64
 - Compiler: g++ 13.3.0, Release
 - Python: 3.13.18, NumPy 2.5.5, SciPy 1.18.1
 - C++: 20,000 samples per pipeline after a 512-sample warm-up
 - Python: sample-by-sample SciPy/NumPy streaming, 4,000 samples
 
-| Pipeline | C++ p50 (ns/sample) | C++ p99 (ns/sample) | C++ throughput (samples/s) | Python p50 (ns/sample) | Python p99 (ns/sample) | Python throughput (samples/s) | C++ / Python throughput |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| ECG | 65 | 684 | 8,943,000 | 36,088 | 102,216 | 22,364 | 400× |
-| EMG | 68 | 82 | 9,697,040 | 36,091 | 70,454 | 25,484 | 381× |
-| EEG (256-pt FFT, hop 128) | 53 | 75 | 8,783,880 | 499 | 1,769 | 1,043,673 | 8.4× |
+C++ time per sample in ns, including about 30 ns to read the clock:
 
-The ECG p99 is the once-per-beat R search and slope scan, bounded by the history length; the Python ECG loop covers filtering and integration only, not peak detection. EEG C++ p50/p99 stay near the per-sample path; the FFT hop shows up in the mean (~78 ns/sample). Python IIR loops are interpreter-bound; the EEG Python path spends most of its time in NumPy FFT on hop samples, so the gap is smaller.
+| Pipeline | p50 | p99 | Busy samples (p50) | Mean | Throughput (samples/s) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ECG | 70 | 695 | 816 (each R peak) | 87 | 8,388,000 |
+| EMG | 66 | 72 | none | 68 | 9,851,000 |
+| EEG (256-pt FFT, hop 128) | 57 | 69 | 2,879 (each FFT hop) | 80 | 8,798,000 |
+
+Size a real-time budget from the busy samples, not from p99: EEG hops are fewer than 1 % of samples, so p99 misses them. The slowest single samples took 12 to 15 µs, which on a shared virtual machine is mostly the operating system; `biodsp_bench` prints them as `max`.
+
+Compared with Python:
+
+| Pipeline | Python p50 (ns) | Python p99 (ns) | Python throughput (samples/s) | C++ / Python throughput |
+| --- | ---: | ---: | ---: | ---: |
+| ECG | 37,487 | 66,408 | 24,841 | 338× |
+| EMG | 35,258 | 63,136 | 26,448 | 372× |
+| EEG | 500 | 1,486 | 1,111,929 | 7.9× |
+
+The comparison is not like for like. The Python loops are interpreter-bound, and the Python ECG loop covers filtering and integration only, not peak detection. The EEG gap is smaller because most of that time is spent inside NumPy.
 
 Reproduce:
 
