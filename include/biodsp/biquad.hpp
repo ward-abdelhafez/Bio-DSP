@@ -2,6 +2,8 @@
 
 #include "biodsp/types.hpp"
 
+#include <cmath>
+
 namespace biodsp {
 
 class Biquad {
@@ -17,6 +19,13 @@ class Biquad {
     const double y = c_.b0 * x + z1_;
     z1_ = c_.b1 * x - c_.a1 * y + z2_;
     z2_ = c_.b2 * x - c_.a2 * y;
+    // After the input goes to zero the state decays towards subnormal numbers, which
+    // some FPUs process ~100x slower. Drop it long before that, and only as a pair:
+    // zeroing one state at a time can sustain an oscillation at the cutoff level.
+    if (std::abs(z1_) + std::abs(z2_) < 1.0e-30) {
+      z1_ = 0.0;
+      z2_ = 0.0;
+    }
     return y;
   }
 

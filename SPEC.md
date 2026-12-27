@@ -23,11 +23,14 @@ Sample type: **`double`** (`float64`) in v1.
 
 Hot-path methods are `noexcept`. Core headers must not require exceptions or RTTI.
 
-Non-finite input (`NaN`/`Inf`):
+Unusable input (`NaN`, `Inf`, or `|x| > 2^32`, the range of a 32-bit ADC):
 
 1. Artifact detector raises `NonFinite`.
 2. Pipelines substitute `0.0` for that sample before IIR/FFT state updates.
 3. Filters still produce a finite output.
+4. The test inspects the bits of the sample (`is_usable`), so it also works under `-ffast-math`. The numerical tolerances in this document are not guaranteed under that flag.
+
+One accepted sample, however large, has no lasting effect: filter state decays, and running sums are rebuilt within two windows (§3.2).
 
 ## 3. C++20 API (headers)
 
@@ -58,8 +61,10 @@ class RingBuffer {
 Fixed window `W`:
 
 - `push(x)` updates count, mean, min, max, RMS, and population variance over the last `min(n, W)` samples.
-- Welford is **not** required; windowed sums of `x` and `x*x` in `double` are the v1 definition.
-- `variance = max(0, E[x^2] - mean^2)`.
+- `min` and `max` are provided by `StreamingStats` only.
+- Sums are taken about a reference sample `r` from the signal: `d = x − r`, `variance = max(0, E[d^2] − E[d]^2)`, `mean = r + E[d]`. A large offset therefore does not cancel the variance to rounding noise.
+- Running sums are replaced every `W` samples by sums accumulated from scratch. Cost stays O(1) per sample, and rounding error left by a large sample is gone after at most `2W` samples.
+- `MovingMean` (ECG integration, EMG envelope) is the mean alone, rebuilt in the same way.
 
 ### 3.3 Biquad SOS — `biodsp/biquad.hpp`
 
@@ -72,6 +77,8 @@ z2 = b2*x - a2*y
 ```
 
 Cascade processes sections in order `0 .. n-1`. `reset()` zeros state.
+
+When `|z1| + |z2| < 1e-30`, both are set to zero, so that silence does not run the filter in slow subnormal arithmetic.
 
 ### 3.4 Butterworth bandpass — `biodsp/filters.hpp`
 
@@ -118,8 +125,8 @@ Flags (bitmask):
 | --- | --- | --- |
 | `None` | 0 | |
 | `Saturation` | 1 | `|x| >= rail` (default rail `1.0e6` if unset; pipelines set modality defaults) |
-| `Flatline` | 2 | window population std `<= flatline_eps` after the window is full (default eps `1e-9`) |
-| `NonFinite` | 4 | `!isfinite(x)` |
+| `Flatline` | 2 | window population std `<= flatline_eps` after the window is full (default eps `1e-9`). For a signal that becomes stuck at any level, set within two windows |
+| `NonFinite` | 4 | `NaN`, `Inf`, or `|x| > 2^32` |
 
 `update(x)` returns the flags for the current sample. Flatline uses the streaming-stats window (default 0.5 s, at least 8 samples).
 
@@ -127,7 +134,7 @@ Flags (bitmask):
 
 Streaming Pan-Tompkins, per sample:
 
-1. Artifact check on the raw sample. The first finite sample is taken as the electrode/ADC offset and subtracted from all input; non-finite → `0` after offset removal. `filtered` therefore equals the filter output of `x − x[0]`.
+1. Artifact check on the raw sample. The first usable sample (§2) is taken as the electrode/ADC offset and subtracted from all input; unusable samples → `0` after offset removal. `filtered` therefore equals the filter output of `x − x[0]`.
 2. Optional 50/60 Hz notch (default **on**, `f0 = 50 Hz`, `Q = 30`).
 3. Butterworth bandpass `5–15 Hz`, order `N = 2` (two SOS). If `fs` is too low for 15 Hz, high cut is clamped to `0.4 * fs`.
 4. Derivative (Pan-Tompkins 5-point):
@@ -177,7 +184,7 @@ struct EcgSample {
 
 ### 3.8 EMG pipeline — `biodsp/emg.hpp`
 
-1. Artifact check; non-finite → `0`.
+1. Artifact check; unusable samples (§2) → `0`.
 2. Optional notch (default on, 50 Hz).
 3. Butterworth bandpass default `20–450 Hz`, order `N = 4`. High cut clamped to `0.45 * fs`; if `fs <= 50`, low cut becomes `0.05 * fs`.
 4. Full-wave rectification: `|bp|`.
@@ -203,10 +210,10 @@ struct EmgSample {
 
 Template `EegPipeline<Window>` with `Window` power of two, `32..1024`. Default type alias uses `256`.
 
-1. Artifact check; non-finite → `0`.
+1. Artifact check; unusable samples (§2) → `0`.
 2. Push sample into a length-`Window` ring.
 3. Every `hop` samples (default `Window/2`) once the window is full:
-   - Copy oldest→newest into a work buffer.
+   - Copy oldest→newest into a work buffer and subtract its mean, so that electrode DC does not leak into delta through the window's main lobe.
    - Apply Hann: `w[i] = 0.5 * (1 - cos(2 π i / (Window - 1)))` (NumPy `hanning`).
    - In-place radix-2 FFT (unnormalized forward, NumPy `fft` sign convention).
    - One-sided power `P[k] = |X[k]|^2` (DC and Nyquist not doubled; interior bins not doubled either — band sums use rFFT bins `k = 0 .. Window/2`).
@@ -282,7 +289,7 @@ Validation script: `tests/validate_scipy.py`. Fixed seeds. Signals are realistic
 | Butterworth bandpass | `scipy.signal.butter` + `sosfilt` | max abs error `<= 1e-9` after skipping the first `fs` samples (filter settle) |
 | Notch 50 and 60 Hz | `scipy.signal.iirnotch` + `lfilter` | max abs error `<= 1e-9` after `fs` settle samples |
 | EMG RMS envelope | same bandpass + `numpy` sliding RMS of `|x|` | max abs error `<= 1e-8` after settle |
-| EEG band powers | NumPy Hann + `rfft` with the bin rules in §3.9 | max abs `<= 1e-8` and relative `<= 1e-8` on absolute powers |
+| EEG band powers | NumPy mean removal + Hann + `rfft` with the bin rules in §3.9 | max abs `<= 1e-8` and relative `<= 1e-8` on absolute powers |
 | ECG R-peak timing | generator ground truth | median `|dt| <= 20 ms`, detection rate `>= 0.95` and no false detections on the clean+noise validation clip |
 | ECG HR | `60000 / mean(RR_true)` | `|BPM - truth| <= 2` after lock |
 | ECG RMSSD | RMSSD of ground-truth RR | `|RMSSD - truth| <= 5 ms` on the validation clip |

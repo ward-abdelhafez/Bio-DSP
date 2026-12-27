@@ -37,4 +37,5 @@ int test_ecg();
 int test_ecg_robust();
 int test_emg();
 int test_eeg();
+int test_robustness();
 int test_c_api();

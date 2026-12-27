@@ -122,11 +122,11 @@ class EcgPipeline {
 
     // Remove the first sample's offset so electrode DC or an ADC mid-scale does
     // not ring the bandpass while the thresholds are being learned.
-    if (!have_offset_ && is_finite(x)) {
+    if (!have_offset_ && is_usable(x)) {
       offset_ = x;
       have_offset_ = true;
     }
-    double y = is_finite(x) ? finite_or_zero(x - offset_) : 0.0;
+    double y = is_usable(x) ? x - offset_ : 0.0;
     if (notch_enabled_) {
       y = notch_.process(y);
     }
@@ -166,7 +166,7 @@ class EcgPipeline {
 
   std::uint32_t artifact_flags(double x) noexcept {
     std::uint32_t flags = kArtifactNone;
-    if (!is_finite(x)) {
+    if (!is_usable(x)) {
       flags |= kArtifactNonFinite;
       art_stats_.push(0.0);
       return flags;
@@ -417,7 +417,7 @@ class EcgPipeline {
   EcgConfig cfg_{};
   ButterworthBandpass bp_{};
   NotchFilter notch_{};
-  RuntimeWindowStats<kMaxMwiWindow> mwi_{};
+  MovingMean<kMaxMwiWindow> mwi_{};
   RuntimeWindowStats<kMaxFsWindow> art_stats_{};
   DelayLine<kMaxPeakHistory> raw_hist_{};
   DelayLine<kMaxPeakHistory> slope_hist_{};

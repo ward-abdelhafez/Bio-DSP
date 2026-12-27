@@ -181,7 +181,7 @@ def check_emg(cli: Path) -> None:
 def eeg_band_powers(window: np.ndarray, fs: float) -> dict[str, float]:
     n = len(window)
     w = np.hanning(n)
-    spec = np.fft.rfft(window * w)
+    spec = np.fft.rfft((window - np.mean(window)) * w)
     p = np.abs(spec) ** 2
     freqs = np.fft.rfftfreq(n, d=1.0 / fs)
     bands = {
@@ -221,6 +221,7 @@ def check_eeg(cli: Path) -> None:
         + 0.5 * np.sin(2 * np.pi * 20 * t)
         + 0.25 * np.sin(2 * np.pi * 40 * t)
         + 0.05 * rng.normal(size=n)
+        + 50.0  # electrode offset
     )
     with tempfile.TemporaryDirectory() as td:
         inp = Path(td) / "in.csv"

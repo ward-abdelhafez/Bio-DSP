@@ -24,7 +24,7 @@ Pipelines:
 - **Filters:** Butterworth bandpass (SOS, SciPy order `N`) and 50/60 Hz notch (`iirnotch`, default `Q=30`).
 - **ECG:** Pan-Tompkins (notch, 5–15 Hz bandpass, derivative, square, 150 ms MWI, adaptive thresholds, 200 ms refractory) plus BPM, RMSSD, and SDNN over a 32-interval RR buffer. On all 48 MIT-BIH Arrhythmia Database records: sensitivity 99.67 %, positive predictivity 99.81 % (`tests/validate_mitbih.py --all`; scoring rules in `SPEC.md` §6.1). Beats are reported about 200 ms after the R peak.
 - **EMG:** notch, bandpass, full-wave rectification, 100 ms sliding RMS, onset/offset detector.
-- **EEG:** sliding Hann window, in-place radix-2 FFT, absolute and relative delta/theta/alpha/beta/gamma power.
+- **EEG:** sliding window with mean removal and Hann taper, in-place radix-2 FFT, absolute and relative delta/theta/alpha/beta/gamma power.
 
 ## C++20 quick start
 
