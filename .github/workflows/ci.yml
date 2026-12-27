@@ -85,7 +85,8 @@ jobs:
         include:
           - { name: linux-clang, os: ubuntu-latest, cc: clang, cxx: clang++ }
           - { name: linux-arm64, os: ubuntu-24.04-arm, cc: gcc, cxx: g++ }
-          - { name: macos-arm64, os: macos-latest, cc: clang, cxx: clang++ }
+          # Apple Silicon is in macos-arm64.yml.
+          - { name: macos-intel, os: macos-15-intel, cc: clang, cxx: clang++ }
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
@@ -95,29 +96,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Build and test
-        run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBIODSP_WARNINGS_AS_ERRORS=ON
-          cmake --build build --parallel 4
-          ctest --test-dir build --output-on-failure
-
-      - name: SciPy numerical validation
-        run: |
-          python -m pip install numpy scipy
-          lib=build/libbiodsp.so
-          if [ "$RUNNER_OS" = macOS ]; then lib=build/libbiodsp.dylib; fi
-          python tests/validate_scipy.py --cli build/biodsp_cli --lib "$lib"
-
-      - name: Install and use from a C-only project
-        run: |
-          cmake --install build --prefix "$PWD/build/prefix"
-          cmake -S tests/install_consumer -B build/consumer -DCMAKE_PREFIX_PATH="$PWD/build/prefix"
-          cmake --build build/consumer
-          ctest --test-dir build/consumer --output-on-failure
+      - uses: ./.github/actions/build-and-test
 
   mcu:
     name: cortex-m (QEMU)
