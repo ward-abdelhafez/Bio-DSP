@@ -24,6 +24,8 @@ Limits on `float`, checked by `tests/test_float.cpp` against `double` on the sam
 
 Error grows as the passband edge gets low relative to `fs`: about `1e-5` at 5–15 Hz and 360 Hz, but about `6e-4` for a 0.5–40 Hz, `N = 4` bandpass at 1 kHz (input amplitude ~1). Use `double` for such filters when that matters.
 
+Results are reproducible bit for bit only for the same machine code. Where the compiler may fuse multiply-adds (for example `-march=x86-64-v3`, Cortex-M7), even two pipelines in one program can differ in the last bits; build with `-ffp-contract=off` if that matters.
+
 ## 2. Allocation invariants
 
 | Phase | Heap allowed? |

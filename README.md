@@ -128,7 +128,7 @@ Measured with `arm-none-eabi-g++` 13.2 for Cortex-M4F, shown as `double` / `floa
 
 1 KB = 1000 bytes. `configure()` needs up to 2.4 KB of stack. Code size with `-Os`, including math functions, is about 28 KB for ECG, 24 KB for EMG and 12 KB for EEG. Instruction counts come from an emulator. They are not timings: real chips take more than one cycle for many instructions.
 
-- **Do not put a pipeline on the stack.** Make it global or `static`. Global pipelines have non-zero initial values, so their RAM size is also taken from flash.
+- **Do not put a pipeline on the stack.** Make it global or `static`, or allocate it once at start-up. Static memory is limited on the original ESP32: `double` and `float` versions of all three pipelines together did not fit. Global pipelines have non-zero initial values, so their RAM size is also taken from flash.
 - **Check the stack before using EEG.** A default Arduino ESP32 loop task has 8 KB. In `double`, that leaves little room for the 256-sample window and is too small for larger ones.
 - **Speed on real chips is not yet measured**, in either type.
 - **Results match desktop** to within 1e-14 (`float`: 1e-5) on emulated Cortex-M4F and Cortex-M7, with every R peak at the same sample. `tests/validate_mcu.py` checks this in CI.

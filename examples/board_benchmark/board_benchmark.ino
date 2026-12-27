@@ -8,6 +8,9 @@
 
 #include <biodsp/biodsp.hpp>
 
+#include <memory>
+#include <new>
+
 #if defined(ARDUINO_ARCH_ESP32)
 // A 256-sample EEG FFT needs about 6.5 KB of stack; the default loop task has 8 KB.
 SET_LOOP_TASK_STACK_SIZE(16 * 1024);
@@ -22,25 +25,27 @@ struct Timing {
   uint32_t total_us = 0;
 };
 
-biodsp::EcgPipeline ecg;
-biodsp::EmgPipeline emg;
-biodsp::EegPipeline<256> eeg;
-biodsp::EcgPipelineF ecg_f;
-biodsp::EmgPipelineF emg_f;
-biodsp::EegPipelineF<256> eeg_f;
 biodsp::SyntheticEcg ecg_gen;
 biodsp::SyntheticEmg emg_gen;
 biodsp::SyntheticEeg eeg_gen;
 volatile double sink = 0.0;
 
-template <typename Gen, typename Step>
-Timing measure(Gen& gen, Step step) {
+// Pipelines are allocated one at a time: all of them together do not fit in the
+// static memory of an ESP32. A real program would keep its one pipeline static.
+template <typename Pipeline, typename T, typename Config, typename Gen, typename Read>
+Timing measure(const Config& cfg, Gen& gen, Read read) {
   Timing t;
+  std::unique_ptr<Pipeline> p(new (std::nothrow) Pipeline());
+  if (!p || !p->configure(cfg)) {
+    Serial.println("Not enough memory, or configure() failed");
+    return t;
+  }
   for (int i = 0; i < kSamples; ++i) {
-    const double x = gen.next();  // not timed
+    const T x = static_cast<T>(gen.next());  // not timed
     const uint32_t t0 = micros();
-    sink = step(x);
+    const auto out = p->process(x);
     const uint32_t dt = micros() - t0;
+    sink = static_cast<double>(read(out));
     t.total_us += dt;
     if (dt > t.max_us) t.max_us = dt;
     if (i % 100 == 0) yield();
@@ -98,33 +103,27 @@ void run() {
   biodsp::EegConfig eeg_cfg;
   eeg_cfg.fs = 256.0;
 
-  if (!ecg.configure(ecg_cfg) || !emg.configure(emg_cfg) || !eeg.configure(eeg_cfg) ||
-      !ecg_f.configure(ecg_cfg) || !emg_f.configure(emg_cfg) || !eeg_f.configure(eeg_cfg)) {
-    Serial.println("configure() failed");
-    return;
-  }
-
   int beats = 0;
   int beats_f = 0;
-  report("ECG double", 250.0, measure(ecg_gen, [&](double x) {
-           const auto s = ecg.process(x);
+  report("ECG double", 250.0,
+         measure<biodsp::EcgPipeline, double>(ecg_cfg, ecg_gen, [&](const auto& s) {
            beats += s.r_peak ? 1 : 0;
            return s.integrated;
          }));
   ecg_gen.configure(ecg_sc);  // same signal again
-  report("ECG float", 250.0, measure(ecg_gen, [&](double x) {
-           const auto s = ecg_f.process(static_cast<float>(x));
+  report("ECG float", 250.0,
+         measure<biodsp::EcgPipelineF, float>(ecg_cfg, ecg_gen, [&](const auto& s) {
            beats_f += s.r_peak ? 1 : 0;
            return s.integrated;
          }));
-  report("EMG double", 1000.0, measure(emg_gen, [](double x) { return emg.process(x).envelope; }));
-  report("EMG float", 1000.0,
-         measure(emg_gen, [](double x) { return emg_f.process(static_cast<float>(x)).envelope; }));
+  const auto envelope = [](const auto& s) { return s.envelope; };
+  report("EMG double", 1000.0, measure<biodsp::EmgPipeline, double>(emg_cfg, emg_gen, envelope));
+  report("EMG float", 1000.0, measure<biodsp::EmgPipelineF, float>(emg_cfg, emg_gen, envelope));
+  const auto alpha = [](const auto& s) { return s.bands.alpha_rel; };
   report("EEG-256 double", 256.0,
-         measure(eeg_gen, [](double x) { return eeg.process(x).bands.alpha_rel; }));
-  report("EEG-256 float", 256.0, measure(eeg_gen, [](double x) {
-           return eeg_f.process(static_cast<float>(x)).bands.alpha_rel;
-         }));
+         measure<biodsp::EegPipeline<256>, double>(eeg_cfg, eeg_gen, alpha));
+  report("EEG-256 float", 256.0,
+         measure<biodsp::EegPipelineF<256>, float>(eeg_cfg, eeg_gen, alpha));
 
   Serial.print("Beats found (double, float): ");
   Serial.print(beats);
