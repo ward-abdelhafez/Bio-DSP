@@ -1,0 +1,33 @@
+name: Build and test
+description: Release build, unit tests, SciPy validation, and use of the installed package from C.
+# Set CC and CXX in the job's environment.
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+
+    - name: Build and test
+      shell: bash
+      run: |
+        cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBIODSP_WARNINGS_AS_ERRORS=ON
+        cmake --build build --parallel 4
+        ctest --test-dir build --output-on-failure
+
+    - name: SciPy numerical validation
+      shell: bash
+      run: |
+        python -m pip install numpy scipy
+        lib=build/libbiodsp.so
+        if [ "$RUNNER_OS" = macOS ]; then lib=build/libbiodsp.dylib; fi
+        python tests/validate_scipy.py --cli build/biodsp_cli --lib "$lib"
+
+    - name: Install and use from a C-only project
+      shell: bash
+      run: |
+        cmake --install build --prefix "$PWD/build/prefix"
+        cmake -S tests/install_consumer -B build/consumer -DCMAKE_PREFIX_PATH="$PWD/build/prefix"
+        cmake --build build/consumer
+        ctest --test-dir build/consumer --output-on-failure
