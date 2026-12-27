@@ -207,19 +207,19 @@ C++ time per sample in ns, including about 30 ns to read the clock:
 
 | Pipeline | p50 | p99 | Busy samples (p50) | Mean | Throughput (samples/s) |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| ECG | 70 | 695 | 816 (each R peak) | 87 | 8,388,000 |
-| EMG | 66 | 72 | none | 68 | 9,851,000 |
-| EEG (256-pt FFT, hop 128) | 57 | 69 | 2,879 (each FFT hop) | 80 | 8,798,000 |
+| ECG | 68 | 777 | 995 (each R peak) | 86 | 8,420,000 |
+| EMG | 64 | 67 | none | 66 | 10,212,000 |
+| EEG (256-pt FFT, hop 128) | 41 | 48 | 2,823 (each FFT hop) | 64 | 10,291,000 |
 
-Size a real-time budget from the busy samples, not from p99: EEG hops are fewer than 1 % of samples, so p99 misses them. The slowest single samples took 12 to 15 µs, which on a shared virtual machine is mostly the operating system; `biodsp_bench` prints them as `max`.
+Size a real-time budget from the busy samples, not from p99: EEG hops are fewer than 1 % of samples, so p99 misses them. The slowest single samples took 11 to 32 µs, which on a shared virtual machine is mostly the operating system; `biodsp_bench` prints them as `max`.
 
 Compared with Python:
 
 | Pipeline | Python p50 (ns) | Python p99 (ns) | Python throughput (samples/s) | C++ / Python throughput |
 | --- | ---: | ---: | ---: | ---: |
-| ECG | 37,487 | 66,408 | 24,841 | 338× |
-| EMG | 35,258 | 63,136 | 26,448 | 372× |
-| EEG | 500 | 1,486 | 1,111,929 | 7.9× |
+| ECG | 35,461 | 74,050 | 26,173 | 322× |
+| EMG | 35,387 | 73,499 | 26,273 | 389× |
+| EEG | 498 | 1,595 | 1,131,680 | 9.1× |
 
 The comparison is not like for like. The Python loops are interpreter-bound, and the Python ECG loop covers filtering and integration only, not peak detection. The EEG gap is smaller because most of that time is spent inside NumPy.
 
@@ -235,3 +235,4 @@ python3 bench/bench_python.py --cpp-json bench/results.json --out bench/results_
 - `AGENTS.md` — structure, allocation rules, commands, PR checklist
 - `CLAUDE.md` — points Claude Code at `AGENTS.md`
 - `SPEC.md` — v1 numerical and API contract
+- `CHANGELOG.md` — what changed in each release
