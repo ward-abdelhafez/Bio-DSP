@@ -60,9 +60,6 @@ add_library(biodsp_static STATIC src/biodsp_c.cpp)
 add_library(biodsp::biodsp_static ALIAS biodsp_static)
 target_link_libraries(biodsp_static PUBLIC biodsp_headers)
 target_compile_definitions(biodsp_static PUBLIC BIODSP_STATIC)
-if(UNIX)
-  target_link_libraries(biodsp_static PUBLIC stdc++ m)
-endif()
 set_target_properties(biodsp_static PROPERTIES OUTPUT_NAME biodsp EXPORT_NAME biodsp_static)
 biodsp_apply_flags(biodsp_static)
 
@@ -157,7 +154,14 @@ install(EXPORT biodspTargets
   DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/biodsp
 )
 
-set(BIODSP_CXX_STANDARD_LIBRARIES "${CMAKE_CXX_STANDARD_LIBRARIES}")
+# C++ runtime that a C-only consumer of the installed static library must link.
+if(APPLE OR CMAKE_CXX_FLAGS MATCHES "-stdlib=libc\\+\\+")
+  set(BIODSP_CXX_RUNTIME c++)
+elseif(UNIX)
+  set(BIODSP_CXX_RUNTIME stdc++ m)
+else()
+  set(BIODSP_CXX_RUNTIME "")
+endif()
 configure_package_config_file(
   ${CMAKE_CURRENT_SOURCE_DIR}/cmake/biodspConfig.cmake.in
   ${CMAKE_CURRENT_BINARY_DIR}/biodspConfig.cmake

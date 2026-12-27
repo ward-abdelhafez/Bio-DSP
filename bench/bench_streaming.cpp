@@ -18,9 +18,18 @@ struct Stats {
   double p99_ns = 0.0;
   double samples_per_sec = 0.0;
   double mean_ns = 0.0;
+  double max_ns = 0.0;
+  double busy_p50_ns = 0.0;  // median over the samples that do the extra work
+  std::size_t busy_count = 0;
 };
 
-Stats summarize(std::vector<double>& ns, double total_s, std::size_t n) {
+double median(std::vector<double>& v) {
+  if (v.empty()) return 0.0;
+  std::sort(v.begin(), v.end());
+  return v[v.size() / 2];
+}
+
+Stats summarize(std::vector<double>& ns, std::vector<double>& busy, double total_s, std::size_t n) {
   std::sort(ns.begin(), ns.end());
   Stats s;
   s.p50_ns = ns[ns.size() / 2];
@@ -29,44 +38,58 @@ Stats summarize(std::vector<double>& ns, double total_s, std::size_t n) {
   for (double v : ns) sum += v;
   s.mean_ns = sum / static_cast<double>(ns.size());
   s.samples_per_sec = static_cast<double>(n) / total_s;
+  s.max_ns = ns.back();
+  s.busy_count = busy.size();
+  s.busy_p50_ns = median(busy);
   return s;
 }
 
+// fn returns true for samples that do extra work (an R peak, an FFT hop). They
+// are too rare to show up in p50 or, for the EEG, even in p99.
 template <typename Fn>
 Stats bench_loop(std::size_t n, Fn&& fn) {
   std::vector<double> lat;
   lat.resize(n);
+  std::vector<double> busy;
+  busy.reserve(n);
   const auto t0 = Clock::now();
   for (std::size_t i = 0; i < n; ++i) {
     const auto a = Clock::now();
-    fn(i);
+    const bool is_busy = fn(i);
     const auto b = Clock::now();
     lat[i] = std::chrono::duration<double, std::nano>(b - a).count();
+    if (is_busy) busy.push_back(lat[i]);
   }
   const auto t1 = Clock::now();
   const double total_s = std::chrono::duration<double>(t1 - t0).count();
-  return summarize(lat, total_s, n);
+  return summarize(lat, busy, total_s, n);
 }
 
 void print_stats(const char* name, const Stats& s) {
   std::cout << name << "  p50=" << s.p50_ns << " ns/sample  p99=" << s.p99_ns
-            << " ns/sample  mean=" << s.mean_ns << " ns/sample  throughput=" << s.samples_per_sec
-            << " samples/s\n";
+            << " ns/sample  max=" << s.max_ns << " ns  mean=" << s.mean_ns
+            << " ns/sample  throughput=" << s.samples_per_sec << " samples/s";
+  if (s.busy_count > 0) {
+    std::cout << "  busy p50=" << s.busy_p50_ns << " ns (" << s.busy_count << " samples)";
+  }
+  std::cout << "\n";
 }
 
-void write_json(const std::string& path, const Stats& ecg, const Stats& emg, const Stats& eeg) {
+void write_stats(std::ostream& out, const char* name, const Stats& s, const char* end) {
+  out << "  \"" << name << "\": {\"p50_ns\": " << s.p50_ns << ", \"p99_ns\": " << s.p99_ns
+      << ", \"max_ns\": " << s.max_ns << ", \"busy_p50_ns\": " << s.busy_p50_ns
+      << ", \"mean_ns\": " << s.mean_ns << ", \"samples_per_sec\": " << s.samples_per_sec << "}"
+      << end;
+}
+
+void write_json(const std::string& path, double timer_ns, const Stats& ecg, const Stats& emg,
+                const Stats& eeg) {
   std::ofstream out(path);
-  out << "{\n"
-      << "  \"ecg\": {\"p50_ns\": " << ecg.p50_ns << ", \"p99_ns\": " << ecg.p99_ns
-      << ", \"mean_ns\": " << ecg.mean_ns << ", \"samples_per_sec\": " << ecg.samples_per_sec
-      << "},\n"
-      << "  \"emg\": {\"p50_ns\": " << emg.p50_ns << ", \"p99_ns\": " << emg.p99_ns
-      << ", \"mean_ns\": " << emg.mean_ns << ", \"samples_per_sec\": " << emg.samples_per_sec
-      << "},\n"
-      << "  \"eeg\": {\"p50_ns\": " << eeg.p50_ns << ", \"p99_ns\": " << eeg.p99_ns
-      << ", \"mean_ns\": " << eeg.mean_ns << ", \"samples_per_sec\": " << eeg.samples_per_sec
-      << "}\n"
-      << "}\n";
+  out << "{\n  \"timer_ns\": " << timer_ns << ",\n";
+  write_stats(out, "ecg", ecg, ",\n");
+  write_stats(out, "emg", emg, ",\n");
+  write_stats(out, "eeg", eeg, "\n");
+  out << "}\n";
 }
 
 }  // namespace
@@ -125,17 +148,23 @@ int main(int argc, char** argv) {
   emg.reset();
   eeg.reset();
 
-  const Stats ecg_s = bench_loop(kN, [&](std::size_t i) { (void)ecg.process(ecg_x[i]); });
-  const Stats emg_s = bench_loop(kN, [&](std::size_t i) { (void)emg.process(emg_x[i]); });
-  const Stats eeg_s = bench_loop(kN, [&](std::size_t i) { (void)eeg.process(eeg_x[i]); });
+  // Cost of reading the clock, which every per-sample figure includes.
+  const Stats timer = bench_loop(kN, [](std::size_t) { return false; });
+  const Stats ecg_s = bench_loop(kN, [&](std::size_t i) { return ecg.process(ecg_x[i]).r_peak; });
+  const Stats emg_s = bench_loop(kN, [&](std::size_t i) {
+    (void)emg.process(emg_x[i]);
+    return false;
+  });
+  const Stats eeg_s = bench_loop(kN, [&](std::size_t i) { return eeg.process(eeg_x[i]).spectrum_ready; });
 
   std::cout << "Bio-DSP C++ streaming benchmark (" << kN << " samples)\n";
+  std::cout << "Clock overhead included in every figure: " << timer.p50_ns << " ns\n";
   print_stats("ECG", ecg_s);
   print_stats("EMG", emg_s);
   print_stats("EEG", eeg_s);
 
   if (!json_path.empty()) {
-    write_json(json_path, ecg_s, emg_s, eeg_s);
+    write_json(json_path, timer.p50_ns, ecg_s, emg_s, eeg_s);
   }
   return 0;
 }

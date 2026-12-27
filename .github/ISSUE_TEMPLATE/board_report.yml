@@ -1,0 +1,32 @@
+name: Board report
+description: Share timings from examples/board_benchmark on your hardware
+title: "Board report: <board name>"
+body:
+  - type: input
+    id: board
+    attributes:
+      label: Board and chip
+      placeholder: ESP32-S3-DevKitC-1, ESP32-S3
+    validations:
+      required: true
+  - type: input
+    id: toolchain
+    attributes:
+      label: Toolchain and settings
+      description: Core or SDK version, optimisation level, CPU clock if you changed it.
+      placeholder: arduino-esp32 3.3.0, default settings
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Serial output
+      description: Paste everything the sketch printed for one run.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything unexpected?
+      description: Build problems, changes you had to make, real sensor results.

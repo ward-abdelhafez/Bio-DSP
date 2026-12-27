@@ -4,7 +4,7 @@ This file is the shared contract for every coding agent working in this reposito
 
 ## What this repo is
 
-`Bio-DSP` is an MIT-licensed, **header-only C++20** streaming DSP library with a **thin C99 ABI**, a CSV/synthetic CLI, unit tests, SciPy validation, and C++ vs Python benchmarks. It targets identical numerics on desktop and on resource-constrained MCUs (ESP32 / Arduino / STM32).
+`Bio-DSP` is an MIT-licensed, **header-only C++20** streaming DSP library with a **thin C99 ABI**, a CSV/synthetic CLI, unit tests, SciPy validation, and C++ vs Python benchmarks. It targets the same numerics on desktop and on resource-constrained MCUs (ESP32 / Arduino / STM32). MCU support is built and emulated in CI but not yet timed on hardware; do not claim otherwise.
 
 v1 pipelines: ECG (Pan-Tompkins + HR/HRV), EMG (envelope + onset), EEG (sliding FFT band powers).
 
@@ -15,7 +15,9 @@ include/biodsp/     Header-only C++20 core (hot path lives here)
 include/biodsp/biodsp_c.h
 src/biodsp_c.cpp    C99 opaque-handle wrappers (allocation allowed only at create/destroy)
 apps/biodsp_cli.cpp Streaming CLI
-tests/              Unit tests, zero-allocation test, tests/validate_scipy.py
+tests/              Unit tests, zero-allocation test, tests/validate_*.py
+tests/mcu/          Bare-metal Cortex-M startup, parity and code-size programs for QEMU
+examples/           Arduino sketch that times the pipelines on a board
 bench/              C++ and Python streaming benchmarks
 SPEC.md             API, math, tolerances, allocation invariants
 AGENTS.md           This contract
@@ -64,6 +66,15 @@ python3 tests/validate_scipy.py --cli build/biodsp_cli --lib build/libbiodsp.so
 # ECG detection on MIT-BIH (downloads records from physionet.org on first use)
 python3 tests/validate_mitbih.py          # CI subset
 python3 tests/validate_mitbih.py --all    # all 48 records; run when the detector changes
+
+# Cortex-M build, unit tests in QEMU, and comparison with desktop
+# (Debian/Ubuntu: gcc-arm-none-eabi libstdc++-arm-none-eabi-newlib qemu-system-arm)
+python3 tests/validate_mcu.py
+
+# Installed package used from a C-only project
+cmake --install build --prefix "$PWD/build/prefix"
+cmake -S tests/install_consumer -B build/consumer -DCMAKE_PREFIX_PATH="$PWD/build/prefix"
+cmake --build build/consumer && ctest --test-dir build/consumer
 
 # Benchmarks
 ./build/biodsp_bench --json bench/results.json
@@ -115,6 +126,7 @@ Copy this into the PR body and tick every item:
 - [ ] `ctest` passes in Release
 - [ ] `ctest` passes under ASan + UBSan with zero sanitizer reports
 - [ ] `python3 tests/validate_scipy.py` passes
+- [ ] `python3 tests/validate_mcu.py` passes; README size table updated if object, stack or code size changed
 - [ ] ECG detector changed: `python3 tests/validate_mitbih.py --all` passes, results in the PR body
 - [ ] Benchmarks still run (`biodsp_bench` and `bench/bench_python.py`)
 - [ ] README benchmark table updated if performance-facing code changed

@@ -111,7 +111,7 @@ def bench_eeg(n: int = 4000) -> dict:
         filled = min(window, filled + 1)
         since += 1
         if filled == window and since >= hop:
-            spec = np.fft.rfft(hist * hann)
+            spec = np.fft.rfft((hist - hist.mean()) * hann)
             p = np.abs(spec) ** 2
             _ = float(np.sum(p))
             since = 0

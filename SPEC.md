@@ -4,7 +4,7 @@ This document is the v1 contract for the C++20 headers, the C99 ABI, filter/pipe
 
 ## 1. Goals
 
-- Identical streaming results on desktop and MCU-class targets.
+- The same streaming results on desktop and MCU-class targets, within the limits in §6.2.
 - Zero heap allocation on the per-sample hot path.
 - Numerics that can be checked against SciPy/NumPy in CI.
 - C++20 headers usable without the C wrapper; C99 ABI usable from C and Python `ctypes`.
@@ -265,7 +265,7 @@ Library: `libbiodsp.so` / `libbiodsp.a`
 - `biodsp_ecg_notch_active` / `biodsp_emg_notch_active` report whether the notch is running.
 - An EEG handle stores only the requested window size.
 - The shared library exports `biodsp_*` symbols only. `SOVERSION` is 1. Static consumers define `BIODSP_STATIC` (CMake does this) so Windows headers do not `dllimport`.
-- Installed and in-tree CMake targets are `biodsp::biodsp`, `biodsp::biodsp_static` and `biodsp::biodsp_headers`. The package config adds the C++ runtime so a C-only project can link the static library.
+- Installed and in-tree CMake targets are `biodsp::biodsp`, `biodsp::biodsp_static` and `biodsp::biodsp_headers`. The package config adds the C++ runtime (libc++ on Apple platforms or with `-stdlib=libc++`, otherwise libstdc++) so a C-only project can link the static library.
 
 Handles:
 
@@ -317,9 +317,18 @@ SOS coefficient arrays need not equal SciPy’s; time-domain output must.
 | All 48 records (`--all`) | `>= 99.6 %` | `>= 99.7 %` |
 | CI subset (10 mostly difficult records) | `>= 99.2 %` | `>= 99.1 %` |
 
+### 6.2 Microcontroller targets
+
+`tests/validate_mcu.py` builds with `arm-none-eabi-g++` and runs on QEMU's Cortex-M4F (software `double`) and Cortex-M7 (hardware `double`):
+
+- the unit tests, all of which must pass;
+- the ECG, EMG and EEG pipelines on a bit-identical input. R peaks must be at the same sample as on desktop, and every other output within `1e-9` (absolute below 1, relative above). Exact equality is not required, because coefficients depend on the platform's math library and compilers may fuse multiply-adds.
+
+The parity and code-size programs are compiled with `-fno-exceptions -fno-rtti`. CI also builds `examples/board_benchmark` for ESP32 and ESP32-S3, but does not run it. QEMU does not model instruction timing, so no speed is claimed for any microcontroller until it is measured on hardware.
+
 ## 7. Benchmarks
 
-`bench/bench_streaming.cpp` measures C++ per-sample latency (p50/p99, ns) and throughput (samples/s) for ECG, EMG, and EEG.
+`bench/bench_streaming.cpp` measures C++ per-sample latency (p50, p99, max, ns) and throughput (samples/s) for ECG, EMG, and EEG. It also reports the median over the samples that do extra work (an R peak, an FFT hop), which percentiles can hide, and the clock overhead included in every figure.
 
 `bench/bench_python.py` runs the same pipelines with SciPy/NumPy **sample-by-sample** streaming (IIR via `sosfilt` state / per-sample loop; EEG FFT each hop). Interpreter overhead is expected; the comparison is reported, not hidden.
 

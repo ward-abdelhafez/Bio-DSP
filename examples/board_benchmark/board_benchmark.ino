@@ -1,0 +1,131 @@
+// Bio-DSP board benchmark: how long does one sample take on your board?
+//
+// Build with the library's include/ folder on the include path and C++20. The
+// README section "Microcontrollers" has the arduino-cli command.
+//
+// Open the serial monitor at 115200 baud and paste the output into a "Board
+// report" issue. No sensor is needed: the input is synthetic.
+
+#include <biodsp/biodsp.hpp>
+
+#if defined(ARDUINO_ARCH_ESP32)
+// A 256-sample EEG FFT needs about 6.5 KB of stack; the default loop task has 8 KB.
+SET_LOOP_TASK_STACK_SIZE(16 * 1024);
+#endif
+
+namespace {
+
+constexpr int kSamples = 2000;
+
+struct Timing {
+  uint32_t max_us = 0;
+  uint32_t total_us = 0;
+};
+
+biodsp::EcgPipeline ecg;
+biodsp::EmgPipeline emg;
+biodsp::EegPipeline<256> eeg;
+biodsp::SyntheticEcg ecg_gen;
+biodsp::SyntheticEmg emg_gen;
+biodsp::SyntheticEeg eeg_gen;
+volatile double sink = 0.0;
+
+template <typename Gen, typename Step>
+Timing measure(Gen& gen, Step step) {
+  Timing t;
+  for (int i = 0; i < kSamples; ++i) {
+    const double x = gen.next();  // not timed
+    const uint32_t t0 = micros();
+    sink = step(x);
+    const uint32_t dt = micros() - t0;
+    t.total_us += dt;
+    if (dt > t.max_us) t.max_us = dt;
+    if (i % 100 == 0) yield();
+  }
+  return t;
+}
+
+void report(const char* name, double fs, const Timing& t) {
+  const double budget_us = 1.0e6 / fs;
+  Serial.print(name);
+  Serial.print(": mean ");
+  Serial.print(static_cast<double>(t.total_us) / kSamples, 1);
+  Serial.print(" us, max ");
+  Serial.print(t.max_us);
+  Serial.print(" us, budget ");
+  Serial.print(budget_us, 0);
+  Serial.print(" us per sample at ");
+  Serial.print(fs, 0);
+  Serial.print(" Hz, worst case uses ");
+  Serial.print(100.0 * t.max_us / budget_us, 1);
+  Serial.println(" %");
+}
+
+void run() {
+  Serial.println();
+  Serial.print("Bio-DSP ");
+  Serial.print(biodsp::version());
+  Serial.println(" board benchmark");
+#if defined(ARDUINO_BOARD)
+  Serial.print("Board: ");
+  Serial.println(ARDUINO_BOARD);
+#endif
+#if defined(F_CPU)
+  Serial.print("CPU clock (Hz): ");
+  Serial.println(static_cast<unsigned long>(F_CPU));
+#endif
+  Serial.print("Compiler: ");
+  Serial.println(__VERSION__);
+
+  biodsp::SyntheticEcgConfig ecg_sc;
+  ecg_sc.fs = 250.0;
+  ecg_gen.configure(ecg_sc);
+  biodsp::EcgConfig ecg_cfg;
+  ecg_cfg.fs = 250.0;
+
+  biodsp::SyntheticEmgConfig emg_sc;
+  emg_sc.fs = 1000.0;
+  emg_gen.configure(emg_sc);
+  biodsp::EmgConfig emg_cfg;
+  emg_cfg.fs = 1000.0;
+
+  biodsp::SyntheticEegConfig eeg_sc;
+  eeg_sc.fs = 256.0;
+  eeg_gen.configure(eeg_sc);
+  biodsp::EegConfig eeg_cfg;
+  eeg_cfg.fs = 256.0;
+
+  if (!ecg.configure(ecg_cfg) || !emg.configure(emg_cfg) || !eeg.configure(eeg_cfg)) {
+    Serial.println("configure() failed");
+    return;
+  }
+
+  int beats = 0;
+  report("ECG", 250.0, measure(ecg_gen, [&](double x) {
+           const biodsp::EcgSample s = ecg.process(x);
+           beats += s.r_peak ? 1 : 0;
+           return s.integrated;
+         }));
+  report("EMG", 1000.0, measure(emg_gen, [](double x) { return emg.process(x).envelope; }));
+  report("EEG-256", 256.0, measure(eeg_gen, [](double x) { return eeg.process(x).bands.alpha_rel; }));
+
+  Serial.print("Beats found: ");
+  Serial.println(beats);
+#if defined(ARDUINO_ARCH_ESP32)
+  Serial.print("Loop task stack never used (bytes): ");
+  Serial.println(static_cast<unsigned long>(uxTaskGetStackHighWaterMark(nullptr)));
+#endif
+  Serial.println("Done. Repeats in 10 s.");
+}
+
+}  // namespace
+
+void setup() {
+  Serial.begin(115200);
+  delay(1000);
+}
+
+void loop() {
+  run();
+  delay(10000);
+}

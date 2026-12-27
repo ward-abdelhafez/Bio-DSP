@@ -3,8 +3,15 @@ name: CI
 on:
   push:
     branches: [main]
+  # Every pull request, including stacked ones that do not target main.
   pull_request:
-    branches: [main]
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
   build-test-validate:
@@ -58,3 +65,90 @@ jobs:
         run: |
           ./build/biodsp_bench --json bench/results.json
           python bench/bench_python.py --cpp-json bench/results.json --out bench/results_compare.json
+
+      - name: Install and use from a C-only project
+        run: |
+          cmake --install build --prefix "$PWD/build/prefix"
+          cmake -S tests/install_consumer -B build/consumer -DCMAKE_PREFIX_PATH="$PWD/build/prefix"
+          cmake --build build/consumer
+          ctest --test-dir build/consumer --output-on-failure
+
+  platforms:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-clang, os: ubuntu-latest, cc: clang, cxx: clang++ }
+          - { name: linux-arm64, os: ubuntu-24.04-arm, cc: gcc, cxx: g++ }
+          - { name: macos-arm64, os: macos-latest, cc: clang, cxx: clang++ }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      CC: ${{ matrix.cc }}
+      CXX: ${{ matrix.cxx }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build and test
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBIODSP_WARNINGS_AS_ERRORS=ON
+          cmake --build build --parallel 4
+          ctest --test-dir build --output-on-failure
+
+      - name: SciPy numerical validation
+        run: |
+          python -m pip install numpy scipy
+          lib=build/libbiodsp.so
+          if [ "$RUNNER_OS" = macOS ]; then lib=build/libbiodsp.dylib; fi
+          python tests/validate_scipy.py --cli build/biodsp_cli --lib "$lib"
+
+      - name: Install and use from a C-only project
+        run: |
+          cmake --install build --prefix "$PWD/build/prefix"
+          cmake -S tests/install_consumer -B build/consumer -DCMAKE_PREFIX_PATH="$PWD/build/prefix"
+          cmake --build build/consumer
+          ctest --test-dir build/consumer --output-on-failure
+
+  mcu:
+    name: cortex-m (QEMU)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Arm toolchain and QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi libnewlib-arm-none-eabi \
+            libstdc++-arm-none-eabi-newlib qemu-system-arm
+
+      - name: Run unit tests and compare with desktop
+        run: python3 tests/validate_mcu.py
+
+  esp32:
+    name: esp32 (build only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ARDUINO_BOARD_MANAGER_ADDITIONAL_URLS: https://espressif.github.io/arduino-esp32/package_esp32_index.json
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: arduino/setup-arduino-cli@v2
+
+      - name: Install ESP32 core
+        run: |
+          arduino-cli core update-index
+          arduino-cli core install esp32:esp32@3.3.13
+
+      - name: Build the board benchmark
+        run: |
+          for board in esp32 esp32s3; do
+            arduino-cli compile --fqbn "esp32:esp32:$board" --warnings all \
+              --build-property "compiler.cpp.extra_flags=-I$PWD/include" examples/board_benchmark
+          done
