@@ -516,6 +516,8 @@ int biodsp_ecg_notch_active(const biodsp_ecg* h) {
   return (h != nullptr && h->impl.notch_active()) ? 1 : 0;
 }
 
+double biodsp_ecg_quality(const biodsp_ecg* h) { return h != nullptr ? h->impl.quality() : 0.0; }
+
 biodsp_status biodsp_ecg_get_hrv(const biodsp_ecg* h, biodsp_ecg_hrv* out, size_t struct_size) {
   if (h == nullptr || out == nullptr || struct_size < BIODSP_ECG_HRV_V1_1_SIZE) {
     return BIODSP_ERR_INVALID_ARG;

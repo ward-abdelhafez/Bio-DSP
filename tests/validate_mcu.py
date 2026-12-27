@@ -30,7 +30,7 @@ TARGETS = {
 UNIT_TESTS = [
     "test_main", "test_ring_buffer", "test_filters", "test_artifact", "test_ecg", "test_ecg_robust",
     "test_emg", "test_eeg", "test_robustness", "test_c_api", "test_pr_c", "test_float",
-    "test_hrv",
+    "test_hrv", "test_quality",
 ]
 # Absolute below 1, relative above. Coefficients come from each platform's libm,
 # so the last bits may differ.

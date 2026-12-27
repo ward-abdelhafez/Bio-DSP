@@ -27,7 +27,7 @@ Hot-path methods (`process`, `push`, `update`) do not allocate, throw, or use RT
 Pipelines:
 
 - **Filters:** Butterworth bandpass (SOS, SciPy order `N`) and 50/60 Hz notch (`iirnotch`, default `Q=30`).
-- **ECG:** Pan-Tompkins (notch, 5–15 Hz bandpass, derivative, square, 150 ms MWI, adaptive thresholds, 200 ms refractory) plus BPM, RMSSD, and SDNN over a 32-interval RR buffer. On all 48 MIT-BIH Arrhythmia Database records: sensitivity 99.67 %, positive predictivity 99.81 % (`tests/validate_mitbih.py --all`; scoring rules in `SPEC.md` §6.1). Beats are reported about 200 ms after the R peak. `hrv()` gives RMSSD and SDNN without the intervals next to ectopic or misdetected beats: in MIT-BIH windows that contain ectopic beats, the median RMSSD error drops from 100 ms to 2.5 ms. Not suitable for atrial fibrillation.
+- **ECG:** Pan-Tompkins (notch, 5–15 Hz bandpass, derivative, square, 150 ms MWI, adaptive thresholds, 200 ms refractory) plus BPM, RMSSD, and SDNN over a 32-interval RR buffer. On all 48 MIT-BIH Arrhythmia Database records: sensitivity 99.67 %, positive predictivity 99.81 % (`tests/validate_mitbih.py --all`; scoring rules in `SPEC.md` §6.1). Beats are reported about 200 ms after the R peak. `hrv()` gives RMSSD and SDNN without the intervals next to ectopic or misdetected beats: in MIT-BIH windows that contain ectopic beats, the median RMSSD error drops from 100 ms to 2.5 ms. Not suitable for atrial fibrillation. `quality()` rates from 0 to 1 how far recent beats can be trusted; with recorded noise added, the 0.5 threshold catches about 85 % of unreliable 10-second windows and passes about 93 % of reliable ones (`tests/validate_quality.py`).
 - **EMG:** notch, bandpass, full-wave rectification, 100 ms sliding RMS, onset/offset detector.
 - **EEG:** sliding window with mean removal and Hann taper, in-place radix-2 FFT, absolute and relative delta/theta/alpha/beta/gamma power.
 
@@ -53,6 +53,7 @@ int main() {
     if (s.r_peak) {
       // s.r_index, s.bpm, s.rmssd_ms, s.sdnn_ms
       const biodsp::EcgHrv v = ecg.hrv();  // without ectopic beats: v.rmssd_ms, v.nn_count, ...
+      const double q = ecg.quality();      // below 0.5: do not rely on these beats
     }
   }
 }
@@ -136,14 +137,14 @@ Measured with `arm-none-eabi-g++` 13.2 for Cortex-M4F, shown as `double` / `floa
 
 | Pipeline | RAM (object) | Stack, `process()` | Instructions per sample | Worst sample |
 | --- | ---: | ---: | ---: | ---: |
-| ECG | 25.8 / 13.4 KB | 0.4 / 0.4 KB | 7,100 / 3,100 | 73,000 / 18,000 |
+| ECG | 26.6 / 13.9 KB | 0.9 / 0.7 KB | 7,400 / 3,200 | 91,000 / 21,000 |
 | EMG | 34.0 / 17.3 KB | 0.2 / 0.1 KB | 7,600 / 1,300 | 8,000 / 1,400 |
 | EEG, 128 samples | 20.2 / 10.4 KB | 3.3 / 1.7 KB | 6,200 / 1,600 | 344,000 / 41,000 |
 | EEG, 256 samples | 23.8 / 12.5 KB | 6.4 / 3.2 KB | 6,800 / 1,600 | 772,000 / 84,000 |
 | EEG, 512 samples | 31.0 / 16.6 KB | 12.5 / 6.3 KB | 7,100 / 1,600 | 1,717,000 / 173,000 |
 | EEG, 1024 samples | 45.3 / 24.8 KB | 24.8 / 12.4 KB | 7,000 / 1,500 | 3,787,000 / 357,000 |
 
-1 KB = 1000 bytes. `configure()` needs up to 2.4 KB of stack. Code size with `-Os`, including math functions, is about 28 KB for ECG, 24 KB for EMG and 12 KB for EEG. Instruction counts come from an emulator. They are not timings: real chips take more than one cycle for many instructions.
+1 KB = 1000 bytes. `configure()` needs up to 2.4 KB of stack. Code size with `-Os`, including math functions, is about 29 KB for ECG, 24 KB for EMG and 12 KB for EEG. Instruction counts come from an emulator. They are not timings: real chips take more than one cycle for many instructions.
 
 - **Do not put a pipeline on the stack.** Make it global or `static`, or allocate it once at start-up. Static memory is limited on the original ESP32: `double` and `float` versions of all three pipelines together did not fit. Global pipelines have non-zero initial values, so their RAM size is also taken from flash.
 - **Check the stack before using EEG.** A default Arduino ESP32 loop task has 8 KB. In `double`, that leaves little room for the 256-sample window and is too small for larger ones.
@@ -175,6 +176,7 @@ ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
 python3 -m pip install -r requirements.txt
 python3 tests/validate_scipy.py --cli build/biodsp_cli --lib build/libbiodsp.so
 python3 tests/validate_mitbih.py --all   # downloads MIT-BIH from physionet.org
+python3 tests/validate_quality.py        # same, plus recorded noise
 python3 tests/validate_mcu.py            # needs arm-none-eabi-g++ and qemu-system-arm
 ```
 

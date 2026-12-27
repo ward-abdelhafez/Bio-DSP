@@ -67,6 +67,7 @@ python3 tests/validate_scipy.py --cli build/biodsp_cli --lib build/libbiodsp.so
 python3 tests/validate_mitbih.py          # CI subset
 python3 tests/validate_mitbih.py --all    # all 48 records; run when the detector changes
 python3 tests/validate_mitbih.py --all --float
+python3 tests/validate_quality.py --all  # when the detector or quality() changes
 
 # Cortex-M build, unit tests in QEMU, and comparison with desktop
 # (Debian/Ubuntu: gcc-arm-none-eabi libstdc++-arm-none-eabi-newlib qemu-system-arm)

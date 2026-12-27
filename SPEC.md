@@ -177,7 +177,7 @@ Streaming Pan-Tompkins, per sample:
 
 Guarantees: `r_index` is strictly increasing, by at least `R` samples. A beat is reported when its MWI peak is confirmed, typically about 200 ms after R; a searchback beat is reported later. `r_index`, not the reporting sample, is the beat time.
 
-Limitations: with an attached lead that carries only noise (asystole), the silence rule eventually lowers the thresholds to the noise and false beats appear (about 10 s at 40 dB SNR). `rmssd_ms` and `sdnn_ms` include intervals next to ectopic beats; `hrv()` (§3.7.1) does not.
+Limitations: with an attached lead that carries only noise (asystole), the silence rule eventually lowers the thresholds to the noise and false beats appear (about 10 s at 40 dB SNR). `quality()` (§3.7.2) reads below 0.5 on such beats. `rmssd_ms` and `sdnn_ms` include intervals next to ectopic beats; `hrv()` (§3.7.1) does not.
 
 Definitions (RR in milliseconds):
 
@@ -211,6 +211,21 @@ For interval `i`, `m_i` is the median of the up to nine intervals from `i − 4`
 `mean_nn_ms` and `sdnn_ms` use the intervals kept and need at least 3. `rmssd_ms` uses successive differences where both intervals are kept and no gap lies between them (lead off, or an interval over `4 s`), and needs at least 2. Values are 0 below these minimums. `rr_count`, `nn_count` and `nn_pairs` report how much data was used; short-term estimates need more than the minimum.
 
 Limitations: the rule sees only RR intervals. In atrial fibrillation it rejects genuine intervals and reports too little variability, so use `rmssd_ms` there; `nn_count` well below `rr_count` is a warning sign. Very strong breathing-related variation can be clipped too: on healthy young adults (PhysioNet Fantasia, measured once during design) RMSSD read about 3 ms low on average, and about 19 ms low for the tenth of windows with the highest RMSSD. A premature beat within 12 % of the usual interval is not recognised.
+
+#### 3.7.2 Signal quality
+
+`EcgPipeline::quality()` returns a value from 0 (unusable) to 1 (clean) that says how far the recent beats can be trusted. It is computed on call and does not affect detection.
+
+For each reported beat:
+
+- **match**: the notch-filtered trace is sampled at 17 points over `R ± 100 ms`, made zero-mean and unit-energy, and correlated with the previous 4 beats. The highest correlation counts (at least 0), so alternating beat shapes still match.
+- **quiet**: the fraction of samples since the previous beat was reported with `MWI <= 0.1 * SPKI`.
+
+`quality = 1 / (1 + exp(−(−12 + 8 * mean(match) + 10.5 * mean(quiet))))`, with means over up to 8 beats. It is 0 while learning, before 3 beats, after `4 s` without a beat, and during lead off (§3.7).
+
+The coefficients are a logistic fit to 10 s windows of 22 MIT-BIH records, clean and with recorded noise added, where a window is good if missed plus false beats are at most 10 % of its beats. On 22 other records the area under the ROC curve was 0.957. Values follow the share of good windows in that mix of signals; they are not a calibrated probability for other devices or noise.
+
+Limitations: quality is judged from detected beats, so it lags by several beats. Frequent beats of many different shapes read as poor quality although detection is right. RR regularity is deliberately not used, so an irregular rhythm alone does not lower it. It is not a diagnostic measure.
 
 ### 3.8 EMG pipeline — `biodsp/emg.hpp`
 
@@ -292,6 +307,7 @@ Library: `libbiodsp.so` / `libbiodsp.a`
 - Default ECG/EMG rail remains `5.0`; callers with ADC counts or microvolts must set `rail`.
 - `biodsp_ecg_notch_active` / `biodsp_emg_notch_active` report whether the notch is running.
 - `biodsp_ecg_get_hrv(h, out, struct_size)` returns the statistics of §3.7.1. `struct_size` must be at least `BIODSP_ECG_HRV_V1_1_SIZE`; fields are only ever appended.
+- `biodsp_ecg_quality(h)` returns the value of §3.7.2.
 - An EEG handle stores only the requested window size.
 - The shared library exports `biodsp_*` symbols only. `SOVERSION` is 1. Static consumers define `BIODSP_STATIC` (CMake does this) so Windows headers do not `dllimport`.
 - Installed and in-tree CMake targets are `biodsp::biodsp`, `biodsp::biodsp_static` and `biodsp::biodsp_headers`. The package config adds the C++ runtime (libc++ on Apple platforms or with `-stdlib=libc++`, otherwise libstdc++) so a C-only project can link the static library.
@@ -358,6 +374,15 @@ SOS coefficient arrays need not equal SciPy’s; time-domain output must.
 | CI subset (10 mostly difficult records) | `>= 99.2 %` | `>= 99.1 %` |
 
 The same script compares HRV with the expert-labelled normal-to-normal intervals over the same 32 beats, every 8 beats, paced records excluded. The median RMSSD error of `hrv()` must be `<= 1 ms` in windows with only normal beats and `<= 5 ms` in windows with ectopic beats. Atrial fibrillation and flutter are reported but not limited.
+
+`tests/validate_quality.py` adds electrode-motion, muscle and baseline noise from the MIT-BIH Noise Stress Test Database at 12, 6, 0 and −6 dB, and reads `quality()` every 10 s. With the threshold at 0.5:
+
+| Measure | CI subset (8 records) and `--all` |
+| --- | --- |
+| Area under the ROC curve | `>= 0.93` |
+| Windows without added noise scored above 0.5 | `>= 96 %` |
+| Bad windows scored at most 0.5 | `>= 80 %` |
+| Good windows scored above 0.5 | `>= 88 %` |
 
 ### 6.2 Microcontroller targets
 

@@ -60,6 +60,8 @@ static void test_ecg(void) {
     CHECK(biodsp_ecg_get_hrv(h, &hrv, sizeof hrv) == BIODSP_OK);
     CHECK(hrv.nn_count == hrv.rr_count && hrv.nn_count >= 15 && hrv.rmssd_ms < 5.0);
 
+    CHECK(biodsp_ecg_quality(h) > 0.9 && biodsp_ecg_quality(NULL) == 0.0);
+
     /* Values outside the input range are flagged, in float builds too. */
     CHECK(biodsp_ecg_process(h, 1e300, &s) == BIODSP_OK && (s.artifacts & 4u) != 0);
     CHECK(biodsp_ecg_process(h, 4294967296.0 * (1.0 + 1e-12), &s) == BIODSP_OK &&

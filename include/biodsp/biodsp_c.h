@@ -163,14 +163,14 @@ typedef struct biodsp_eeg_config {
 #define BIODSP_BANDPASS_STORAGE_SIZE 608
 #define BIODSP_NOTCH_STORAGE_SIZE 112
 #define BIODSP_ARTIFACT_STORAGE_SIZE 8320
-#define BIODSP_ECG_STORAGE_SIZE 13504
+#define BIODSP_ECG_STORAGE_SIZE 14080
 #define BIODSP_EMG_STORAGE_SIZE 17408
 #define BIODSP_EEG_STORAGE_SIZE(window) (8448 + (window) * (12 + sizeof(size_t)))
 #else
 #define BIODSP_BANDPASS_STORAGE_SIZE 832
 #define BIODSP_NOTCH_STORAGE_SIZE 144
 #define BIODSP_ARTIFACT_STORAGE_SIZE 16512
-#define BIODSP_ECG_STORAGE_SIZE 25856
+#define BIODSP_ECG_STORAGE_SIZE 26880
 #define BIODSP_EMG_STORAGE_SIZE 34048
 #define BIODSP_EEG_STORAGE_SIZE(window) (16672 + (window) * (24 + sizeof(size_t)))
 #endif
@@ -240,6 +240,8 @@ BIODSP_API void biodsp_ecg_destroy(biodsp_ecg* h);
 BIODSP_API biodsp_status biodsp_ecg_reset(biodsp_ecg* h);
 BIODSP_API biodsp_status biodsp_ecg_process(biodsp_ecg* h, double x, biodsp_ecg_sample* out);
 BIODSP_API int biodsp_ecg_notch_active(const biodsp_ecg* h);
+/* 0 (unusable) to 1 (clean); 0 if h is NULL. Below 0.5, do not rely on the beats. */
+BIODSP_API double biodsp_ecg_quality(const biodsp_ecg* h);
 BIODSP_API biodsp_status biodsp_ecg_get_hrv(const biodsp_ecg* h, biodsp_ecg_hrv* out,
                                             size_t struct_size);
 
