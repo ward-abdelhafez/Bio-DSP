@@ -3,6 +3,7 @@
 #include "biodsp/biodsp_c.h"
 
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 
 int test_c_api() {
@@ -31,6 +32,9 @@ int test_c_api() {
   EXPECT_EQ(biodsp_artifact_create(&ar, 16, 1.0, 1e-9), BIODSP_OK);
   EXPECT_TRUE((biodsp_artifact_process(ar, 2.0) & 1u) != 0);
   biodsp_artifact_destroy(ar);
+  ar = reinterpret_cast<biodsp_artifact*>(static_cast<std::uintptr_t>(1));
+  EXPECT_EQ(biodsp_artifact_create(&ar, 2, 1.0, 1e-9), BIODSP_ERR_INVALID_ARG);
+  EXPECT_TRUE(ar == nullptr);
 
   biodsp_ecg* ecg = nullptr;
   EXPECT_EQ(biodsp_ecg_create(&ecg, 250.0, 1, 50.0), BIODSP_OK);

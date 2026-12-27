@@ -23,11 +23,14 @@ Sample type: **`double`** (`float64`) in v1.
 
 Hot-path methods are `noexcept`. Core headers must not require exceptions or RTTI.
 
-Non-finite input (`NaN`/`Inf`):
+Unusable input (`NaN`, `Inf`, or `|x| > 2^32`, the range of a 32-bit ADC):
 
 1. Artifact detector raises `NonFinite`.
 2. Pipelines substitute `0.0` for that sample before IIR/FFT state updates.
 3. Filters still produce a finite output.
+4. The test inspects the bits of the sample (`is_usable`), so it also works under `-ffast-math`. The numerical tolerances in this document are not guaranteed under that flag.
+
+One accepted sample, however large, has no lasting effect: filter state decays, and running sums are rebuilt within two windows (§3.2).
 
 ## 3. C++20 API (headers)
 
@@ -58,8 +61,10 @@ class RingBuffer {
 Fixed window `W`:
 
 - `push(x)` updates count, mean, min, max, RMS, and population variance over the last `min(n, W)` samples.
-- Welford is **not** required; windowed sums of `x` and `x*x` in `double` are the v1 definition.
-- `variance = max(0, E[x^2] - mean^2)`.
+- `min` and `max` are provided by `StreamingStats` only.
+- Sums are taken about a reference sample `r` from the signal: `d = x − r`, `variance = max(0, E[d^2] − E[d]^2)`, `mean = r + E[d]`. A large offset therefore does not cancel the variance to rounding noise.
+- Running sums are replaced every `W` samples by sums accumulated from scratch. Cost stays O(1) per sample, and rounding error left by a large sample is gone after at most `2W` samples.
+- `MovingMean` (ECG integration, EMG envelope) is the mean alone, rebuilt in the same way.
 
 ### 3.3 Biquad SOS — `biodsp/biquad.hpp`
 
@@ -72,6 +77,8 @@ z2 = b2*x - a2*y
 ```
 
 Cascade processes sections in order `0 .. n-1`. `reset()` zeros state.
+
+When `|z1| + |z2| < 1e-30`, both are set to zero, so that silence does not run the filter in slow subnormal arithmetic.
 
 ### 3.4 Butterworth bandpass — `biodsp/filters.hpp`
 
@@ -88,6 +95,8 @@ Cascade processes sections in order `0 .. n-1`. `reset()` zeros state.
   5. Pair conjugate poles/zeros into SOS; normalize `a0 = 1`; apply gain on section 0.
 - SOS **section order and intra-section zero pairing may differ from SciPy**. The cascade transfer function must match.
 - `process(x)` returns the filtered sample.
+- Configuration rejects NaN, Inf and values outside the usable magnitude range (`is_usable`).
+- If `configure` fails, the object bypasses: `ready()` is false and `process` returns the guarded input. A failed reconfigure does not keep the previous coefficients.
 
 Default general-purpose order: `N = 4`.
 
@@ -106,7 +115,7 @@ b = gain * [1, -2 cos(w0_rad), 1]
 a = [1, -2 gain cos(w0_rad), 2 gain - 1]
 ```
 
-Default `Q = 30`. `f0` is typically `50` or `60`.
+Default `Q = 30`. `f0` is typically `50` or `60`. `fs`, `f0` and `Q` must be usable finite values; `fs = Inf` is rejected. If `configure` fails, `process` bypasses.
 
 Optional cascade helper: notch then bandpass, still zero-allocation.
 
@@ -118,8 +127,8 @@ Flags (bitmask):
 | --- | --- | --- |
 | `None` | 0 | |
 | `Saturation` | 1 | `|x| >= rail` (default rail `1.0e6` if unset; pipelines set modality defaults) |
-| `Flatline` | 2 | window population std `<= flatline_eps` after the window is full (default eps `1e-9`) |
-| `NonFinite` | 4 | `!isfinite(x)` |
+| `Flatline` | 2 | window population std `<= flatline_eps` after the window is full (default eps `1e-9`). For a signal that becomes stuck at any level, set within two windows |
+| `NonFinite` | 4 | `NaN`, `Inf`, or `|x| > 2^32` |
 
 `update(x)` returns the flags for the current sample. Flatline uses the streaming-stats window (default 0.5 s, at least 8 samples).
 
@@ -127,26 +136,33 @@ Flags (bitmask):
 
 Streaming Pan-Tompkins, per sample:
 
-1. Artifact check on the raw sample; non-finite → `0`.
-2. Optional 50/60 Hz notch (default **on**, `f0 = 50 Hz`, `Q = 30`).
+1. Artifact check on the raw sample. The first usable sample (§2) is taken as the electrode/ADC offset and subtracted from all input; unusable samples → `0` after offset removal. `filtered` therefore equals the filter output of `x − x[0]`.
+2. Optional 50/60 Hz notch (default **on**, `f0 = 50 Hz`, `Q = 30`). When the notch is enabled, `notch_hz` and `notch_q` must be usable, finite, and strictly positive. If `notch_hz >= fs/2`, `configure()` still succeeds, the notch is skipped, and `notch_active()` returns false. Otherwise the notch runs for any `0 < f0 < fs/2`, including 60 Hz at `fs = 128`. Default configs therefore succeed at `fs = 50, 100, 120, 128`.
 3. Butterworth bandpass `5–15 Hz`, order `N = 2` (two SOS). If `fs` is too low for 15 Hz, high cut is clamped to `0.4 * fs`.
 4. Derivative (Pan-Tompkins 5-point):
 
    `d[n] = (2 x[n] + x[n-1] − x[n-3] − 2 x[n-4]) / 8`
 
 5. Squaring: `s[n] = d[n]^2`.
-6. Moving-window integration, window `round(0.150 * fs)` samples, running sum / length.
-7. Adaptive thresholding:
-   - MWI local peak at `n-1` when `mwi[n-1] > mwi[n-2]` and `mwi[n-1] >= mwi[n]`.
-   - Refractory: `round(0.200 * fs)` samples since last accepted R.
-   - Learning: first `2.0 s`, track `mwi_max`. Then `SPKI = 0.25 * mwi_max`, `NPKI = 0.05 * mwi_max`.
+6. Moving-window integration (MWI), window `round(0.150 * fs)` samples, running sum / length.
+7. Peak picking and adaptive thresholding:
+   - Refractory `R = round(0.200 * fs)` samples.
+   - An MWI maximum becomes a **peak** once the MWI has fallen to half its height, or `R` samples have passed without a higher value. Ripples on one QRS plateau are thus a single peak. Its slope is `max |d|` over the 150 ms ending at the peak.
+   - Learning: over the first `2.0 s`, `m = max(MWI)`; then `SPKI = 0.5 m`, `NPKI = 0.05 m`. If `m = 0`, learning repeats. No beats are reported while learning.
    - `THRESHOLD1 = NPKI + 0.25 * (SPKI − NPKI)`, `THRESHOLD2 = 0.5 * THRESHOLD1`.
-   - Peak `> THRESHOLD1` and outside refractory → QRS candidate.
-   - Else peak updates `NPKI = 0.125 * peak + 0.875 * NPKI`.
-   - On QRS: `SPKI = 0.125 * peak + 0.875 * SPKI`.
-   - Searchback: if time since last QRS `> 1.66 * mean_RR` and a peak `> THRESHOLD2` exists, accept it.
-8. R location: on QRS accept, search the **notch-filtered** history (or NaN-guarded raw if the notch is disabled) for the maximum of a 3-sample moving average in the last `round(0.200 * fs)` samples. That index is the reported R peak (compensates MWI/derivative/filter delay). Bandpass `argmax |bp|` is not used because the filtered crest can sit on the S wave.
-9. RR interval stored in a ring of capacity **32**. Need `>= 2` RR for BPM, `>= 3` RR for RMSSD/SDNN.
+   - Same beat: a peak whose MWI index **or** R index is within `R` of the last QRS is discarded and updates nothing.
+   - T wave: a peak within `360 ms` of the last QRS (MWI index) whose slope is below half that QRS's slope is a noise peak and never a searchback candidate.
+   - Any other peak `> THRESHOLD1` is a QRS: `SPKI += 0.125 * (min(peak, 4 SPKI) − SPKI)`. The clamp bounds the effect of a single artifact.
+   - Remaining peaks are noise: `NPKI += 0.125 * (min(peak, SPKI) − NPKI)`. The highest since the last QRS (T waves excluded) is the searchback candidate.
+   - Searchback, evaluated every sample: if the time since the last QRS exceeds `1.66 * mean_RR` and the candidate is `> THRESHOLD2`, accept it with gain `0.25` in place of `0.125`. The reported R is the candidate's own.
+   - Silence: after `4 s` without a QRS, `SPKI` and `NPKI` halve, and again every further second, until a QRS is accepted.
+   - Lead off: once the `Flatline` flag has been set for `1.5 s`, the filters and detector are held in reset (`filtered = integrated = 0`). When the signal returns, the offset is taken afresh and learning restarts. BPM/HRV values are held.
+8. R location, for a peak at MWI index `p`: over the notch-filtered trace (offset-removed input if the notch is off) in `[p − R, p]`, take a 3-sample moving average and subtract the window mean. R is the maximum, unless the minimum is more than `1.25` times larger in magnitude (inverted lead, negative QRS), in which case R is the minimum. Bandpass `argmax |bp|` is not used because the filtered crest can sit on the S wave.
+9. RR interval stored in a ring of capacity **32**. Need `>= 2` RR for BPM, `>= 3` RR for RMSSD/SDNN. An interval is not stored if it is longer than `4 s` or spans a lead-off period.
+
+Guarantees: `r_index` is strictly increasing, by at least `R` samples. A beat is reported when its MWI peak is confirmed, typically about 200 ms after R; a searchback beat is reported later. `r_index`, not the reporting sample, is the beat time.
+
+Limitations: with an attached lead that carries only noise (asystole), the silence rule eventually lowers the thresholds to the noise and false beats appear (about 10 s at 40 dB SNR). RR intervals are not screened for ectopic beats, so RMSSD/SDNN are not normal-to-normal statistics.
 
 Definitions (RR in milliseconds):
 
@@ -170,8 +186,8 @@ struct EcgSample {
 
 ### 3.8 EMG pipeline — `biodsp/emg.hpp`
 
-1. Artifact check; non-finite → `0`.
-2. Optional notch (default on, 50 Hz).
+1. Artifact check; unusable samples (§2) → `0`.
+2. Optional notch (default on, 50 Hz). Same Nyquist skip and parameter checks as ECG. `notch_active()` reports whether it is running. Negative `rms_window_s`, `onset_s` or `offset_s` are rejected before any `llround`.
 3. Butterworth bandpass default `20–450 Hz`, order `N = 4`. High cut clamped to `0.45 * fs`; if `fs <= 50`, low cut becomes `0.05 * fs`.
 4. Full-wave rectification: `|bp|`.
 5. Sliding RMS envelope over `round(0.100 * fs)` samples: `sqrt(mean(rect^2))`.
@@ -196,10 +212,10 @@ struct EmgSample {
 
 Template `EegPipeline<Window>` with `Window` power of two, `32..1024`. Default type alias uses `256`.
 
-1. Artifact check; non-finite → `0`.
+1. Artifact check; unusable samples (§2) → `0`.
 2. Push sample into a length-`Window` ring.
 3. Every `hop` samples (default `Window/2`) once the window is full:
-   - Copy oldest→newest into a work buffer.
+   - Copy oldest→newest into a work buffer and subtract its mean, so that electrode DC does not leak into delta through the window's main lobe.
    - Apply Hann: `w[i] = 0.5 * (1 - cos(2 π i / (Window - 1)))` (NumPy `hanning`).
    - In-place radix-2 FFT (unnormalized forward, NumPy `fft` sign convention).
    - One-sided power `P[k] = |X[k]|^2` (DC and Nyquist not doubled; interior bins not doubled either — band sums use rFFT bins `k = 0 .. Window/2`).
@@ -236,10 +252,20 @@ Implementation: `src/biodsp_c.cpp`
 Library: `libbiodsp.so` / `libbiodsp.a`
 
 - Opaque handles, `biodsp_status` enum (`BIODSP_OK = 0`).
-- Create functions allocate the C++ object; destroy frees it.
+- Create functions allocate the C++ object; destroy frees it. Every create sets `*out = NULL` before validating arguments.
 - `biodsp_*_process` is one sample in, one sample/struct out.
 - Structs are standard-layout, `double` / `int32` / `int64` fields, suitable for `ctypes`.
 - No C++ types in the header. Compiles as C99.
+- ECG, EMG and EEG config structs start with `struct_size`. Fields are only ever appended. The v1.0 sizes are `BIODSP_ECG_CONFIG_V1_0_SIZE`, `BIODSP_EMG_CONFIG_V1_0_SIZE` and `BIODSP_EEG_CONFIG_V1_0_SIZE`.
+- `biodsp_*_config_init(cfg, struct_size)` writes defaults and returns `biodsp_status`. It never writes beyond `struct_size`.
+- `biodsp_*_create_with_config` accepts any `struct_size >=` the v1.0 size and uses defaults for fields the caller's struct lacks. The older `*_create` helpers remain and use the same defaults.
+- `biodsp_eeg_create` / `create_with_config` return `BIODSP_ERR_NOMEM` if the pipeline allocation fails.
+- Config exposes passband, order, notch, `rail` and `flatline_eps`. EMG also exposes RMS/onset/offset windows and threshold. EEG exposes window, hop, rail and flatline epsilon.
+- Default ECG/EMG rail remains `5.0`; callers with ADC counts or microvolts must set `rail`.
+- `biodsp_ecg_notch_active` / `biodsp_emg_notch_active` report whether the notch is running.
+- An EEG handle stores only the requested window size.
+- The shared library exports `biodsp_*` symbols only. `SOVERSION` is 1. Static consumers define `BIODSP_STATIC` (CMake does this) so Windows headers do not `dllimport`.
+- Installed and in-tree CMake targets are `biodsp::biodsp`, `biodsp::biodsp_static` and `biodsp::biodsp_headers`. The package config adds the C++ runtime so a C-only project can link the static library.
 
 Handles:
 
@@ -259,7 +285,7 @@ Commands: `filter`, `notch`, `ecg`, `emg`, `eeg`.
 Common options:
 
 - `--fs <Hz>`
-- `--input <path>` CSV, one sample per line (optional header skipped)
+- `--input <path>` CSV, one sample per line (optional header skipped). Comma-separated rows such as `timestamp,value` use the last non-empty field by default; a trailing comma is ignored. `--column N` selects a 0-based field. If no samples are read, the CLI prints an error and exits non-zero.
 - `--synthetic` use the built-in generator
 - `--duration <sec>` synthetic length
 - `--output <path>` default stdout
@@ -275,12 +301,21 @@ Validation script: `tests/validate_scipy.py`. Fixed seeds. Signals are realistic
 | Butterworth bandpass | `scipy.signal.butter` + `sosfilt` | max abs error `<= 1e-9` after skipping the first `fs` samples (filter settle) |
 | Notch 50 and 60 Hz | `scipy.signal.iirnotch` + `lfilter` | max abs error `<= 1e-9` after `fs` settle samples |
 | EMG RMS envelope | same bandpass + `numpy` sliding RMS of `|x|` | max abs error `<= 1e-8` after settle |
-| EEG band powers | NumPy Hann + `rfft` with the bin rules in §3.9 | max abs `<= 1e-8` and relative `<= 1e-8` on absolute powers |
-| ECG R-peak timing | generator ground truth | median `|dt| <= 20 ms`, detection rate `>= 0.95` on the clean+noise validation clip |
+| EEG band powers | NumPy mean removal + Hann + `rfft` with the bin rules in §3.9 | max abs `<= 1e-8` and relative `<= 1e-8` on absolute powers |
+| ECG R-peak timing | generator ground truth | median `|dt| <= 20 ms`, detection rate `>= 0.95` and no false detections on the clean+noise validation clip |
 | ECG HR | `60000 / mean(RR_true)` | `|BPM - truth| <= 2` after lock |
 | ECG RMSSD | RMSSD of ground-truth RR | `|RMSSD - truth| <= 5 ms` on the validation clip |
 
 SOS coefficient arrays need not equal SciPy’s; time-domain output must.
+
+### 6.1 ECG detection on real recordings
+
+`tests/validate_mitbih.py` scores the detector on the MIT-BIH Arrhythmia Database: first signal of each record, one-to-one matching within ±150 ms, first 2.5 s skipped, ventricular flutter segments excluded. Records are downloaded from PhysioNet, verified against `tests/mitdb_sha256.txt`, and not committed.
+
+| Set | Sensitivity | Positive predictivity |
+| --- | --- | --- |
+| All 48 records (`--all`) | `>= 99.6 %` | `>= 99.7 %` |
+| CI subset (10 mostly difficult records) | `>= 99.2 %` | `>= 99.1 %` |
 
 ## 7. Benchmarks
 

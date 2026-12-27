@@ -22,9 +22,9 @@ Hot-path methods (`process`, `push`, `update`) do not allocate, throw, or use RT
 Pipelines:
 
 - **Filters:** Butterworth bandpass (SOS, SciPy order `N`) and 50/60 Hz notch (`iirnotch`, default `Q=30`).
-- **ECG:** Pan-Tompkins (notch, 5–15 Hz bandpass, derivative, square, 150 ms MWI, adaptive thresholds, 200 ms refractory) plus BPM, RMSSD, and SDNN over a 32-interval RR buffer.
+- **ECG:** Pan-Tompkins (notch, 5–15 Hz bandpass, derivative, square, 150 ms MWI, adaptive thresholds, 200 ms refractory) plus BPM, RMSSD, and SDNN over a 32-interval RR buffer. On all 48 MIT-BIH Arrhythmia Database records: sensitivity 99.67 %, positive predictivity 99.81 % (`tests/validate_mitbih.py --all`; scoring rules in `SPEC.md` §6.1). Beats are reported about 200 ms after the R peak.
 - **EMG:** notch, bandpass, full-wave rectification, 100 ms sliding RMS, onset/offset detector.
-- **EEG:** sliding Hann window, in-place radix-2 FFT, absolute and relative delta/theta/alpha/beta/gamma power.
+- **EEG:** sliding window with mean removal and Hann taper, in-place radix-2 FFT, absolute and relative delta/theta/alpha/beta/gamma power.
 
 ## C++20 quick start
 
@@ -99,6 +99,7 @@ ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
 
 python3 -m pip install -r requirements.txt
 python3 tests/validate_scipy.py --cli build/biodsp_cli --lib build/libbiodsp.so
+python3 tests/validate_mitbih.py --all   # downloads MIT-BIH from physionet.org
 ```
 
 CLI:
@@ -115,22 +116,22 @@ CSV input is one sample per line (an optional header is skipped).
 
 ## Benchmarks
 
-Measured on this v1 bring-up machine:
+Measured on one machine:
 
 - CPU: Intel Xeon Processor, 4 vCPU, KVM guest
-- OS: Linux 6.12.120 x86_64
+- OS: Linux 6.18.44 x86_64
 - Compiler: g++ 13.3.0, Release
-- Python: 3.12.3, NumPy 2.5.5, SciPy 1.18.1
+- Python: 3.13.18, NumPy 2.5.5, SciPy 1.18.1
 - C++: 20,000 samples per pipeline after a 512-sample warm-up
 - Python: sample-by-sample SciPy/NumPy streaming, 4,000 samples
 
 | Pipeline | C++ p50 (ns/sample) | C++ p99 (ns/sample) | C++ throughput (samples/s) | Python p50 (ns/sample) | Python p99 (ns/sample) | Python throughput (samples/s) | C++ / Python throughput |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| ECG | 55 | 107 | 11,087,500 | 31,955 | 46,417 | 30,220 | 367× |
-| EMG | 66 | 68 | 10,269,400 | 32,100 | 42,927 | 30,522 | 336× |
-| EEG (256-pt FFT, hop 128) | 50 | 53 | 9,983,810 | 531 | 761 | 1,211,249 | 8.2× |
+| ECG | 65 | 684 | 8,943,000 | 36,088 | 102,216 | 22,364 | 400× |
+| EMG | 68 | 82 | 9,697,040 | 36,091 | 70,454 | 25,484 | 381× |
+| EEG (256-pt FFT, hop 128) | 53 | 75 | 8,783,880 | 499 | 1,769 | 1,043,673 | 8.4× |
 
-EEG C++ p50/p99 stay near the per-sample path; the FFT hop shows up in the mean (~68 ns/sample). Python IIR loops are interpreter-bound; the EEG Python path spends most of its time in NumPy FFT on hop samples, so the gap is smaller.
+The ECG p99 is the once-per-beat R search and slope scan, bounded by the history length; the Python ECG loop covers filtering and integration only, not peak detection. EEG C++ p50/p99 stay near the per-sample path; the FFT hop shows up in the mean (~78 ns/sample). Python IIR loops are interpreter-bound; the EEG Python path spends most of its time in NumPy FFT on hop samples, so the gap is smaller.
 
 Reproduce:
 

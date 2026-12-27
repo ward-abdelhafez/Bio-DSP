@@ -26,7 +26,7 @@ class ArtifactDetector {
 
   [[nodiscard]] std::uint32_t update(double x) noexcept {
     std::uint32_t flags = kArtifactNone;
-    if (!is_finite(x)) {
+    if (!is_usable(x)) {
       flags |= kArtifactNonFinite;
       stats_.push(0.0);
       return flags;

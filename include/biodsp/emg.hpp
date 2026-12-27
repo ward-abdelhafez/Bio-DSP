@@ -42,7 +42,14 @@ class EmgPipeline {
   static constexpr std::size_t kMaxFsWindow = 2048;
 
   bool configure(const EmgConfig& cfg) noexcept {
-    if (!(cfg.fs >= 50.0) || !(cfg.fs <= 4000.0)) {
+    if (!is_usable_config(cfg.fs) || !is_usable_config(cfg.low_hz) || !is_usable_config(cfg.high_hz) ||
+        !is_usable_config(cfg.notch_hz) || !is_usable_config(cfg.notch_q) ||
+        !is_usable_config(cfg.rms_window_s) || !is_usable_config(cfg.threshold) ||
+        !is_usable_config(cfg.onset_s) || !is_usable_config(cfg.offset_s) ||
+        !is_usable_config(cfg.rail) || !is_usable_config(cfg.flatline_eps) || !(cfg.fs >= 50.0) ||
+        !(cfg.fs <= 4000.0) || !(cfg.rms_window_s >= 0.0) || !(cfg.onset_s >= 0.0) ||
+        !(cfg.offset_s >= 0.0) || !(cfg.rail > 0.0) || !(cfg.flatline_eps >= 0.0) ||
+        !(cfg.threshold >= 0.0)) {
       ready_ = false;
       return false;
     }
@@ -62,7 +69,13 @@ class EmgPipeline {
       ready_ = false;
       return false;
     }
-    notch_enabled_ = cfg.enable_notch && cfg.notch_hz < 0.45 * cfg.fs;
+    if (cfg.enable_notch &&
+        (!is_usable_config(cfg.notch_hz) || !is_usable_config(cfg.notch_q) || !(cfg.notch_hz > 0.0) ||
+         !(cfg.notch_q > 0.0))) {
+      ready_ = false;
+      return false;
+    }
+    notch_enabled_ = cfg.enable_notch && cfg.notch_hz < 0.5 * cfg.fs;
     if (notch_enabled_ && !notch_.configure(cfg.fs, cfg.notch_hz, cfg.notch_q)) {
       ready_ = false;
       return false;
@@ -76,7 +89,7 @@ class EmgPipeline {
       ready_ = false;
       return false;
     }
-    if (!rms_.configure(rms_len_) || !art_stats_.configure(artifact_window_)) {
+    if (!mean_square_.configure(rms_len_) || !art_stats_.configure(artifact_window_)) {
       ready_ = false;
       return false;
     }
@@ -88,7 +101,7 @@ class EmgPipeline {
   void reset() noexcept {
     bp_.reset();
     notch_.reset();
-    rms_.reset();
+    mean_square_.reset();
     art_stats_.reset();
     sample_index_ = -1;
     active_ = false;
@@ -104,15 +117,15 @@ class EmgPipeline {
     ++sample_index_;
     out.sample_index = sample_index_;
     out.artifacts = artifact_flags(x);
-    double y = finite_or_zero(x);
+    double y = usable_or_zero(x);
     if (notch_enabled_) {
       y = notch_.process(y);
     }
     y = bp_.process(y);
     out.filtered = y;
     out.rectified = std::abs(y);
-    rms_.push(out.rectified);
-    out.envelope = rms_.rms();
+    mean_square_.push(y * y);
+    out.envelope = std::sqrt(std::max(0.0, mean_square_.mean()));
 
     out.onset = false;
     out.offset = false;
@@ -136,11 +149,12 @@ class EmgPipeline {
   }
 
   [[nodiscard]] bool ready() const noexcept { return ready_; }
+  [[nodiscard]] bool notch_active() const noexcept { return ready_ && notch_enabled_; }
 
  private:
   std::uint32_t artifact_flags(double x) noexcept {
     std::uint32_t flags = kArtifactNone;
-    if (!is_finite(x)) {
+    if (!is_usable(x)) {
       flags |= kArtifactNonFinite;
       art_stats_.push(0.0);
       return flags;
@@ -158,7 +172,7 @@ class EmgPipeline {
   EmgConfig cfg_{};
   ButterworthBandpass bp_{};
   NotchFilter notch_{};
-  RuntimeWindowStats<kMaxFsWindow> rms_{};
+  MovingMean<kMaxFsWindow> mean_square_{};
   RuntimeWindowStats<kMaxFsWindow> art_stats_{};
   std::size_t rms_len_ = 1;
   std::size_t artifact_window_ = 8;

@@ -8,9 +8,12 @@ int main() {
   test_filters();
   test_artifact();
   test_ecg();
+  test_ecg_robust();
   test_emg();
   test_eeg();
+  test_robustness();
   test_c_api();
+  test_pr_c();
   std::cout << "checks=" << g_checks << " failures=" << g_failures << "\n";
   return (g_failures == before && g_failures == 0) ? 0 : 1;
 }

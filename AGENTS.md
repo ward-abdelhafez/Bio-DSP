@@ -37,7 +37,7 @@ These are **hard invariants**. A PR that violates them is not mergeable.
 4. No RTTI (`dynamic_cast`, `typeid`) in core headers.
 5. Coefficient design (Butterworth SOS, notch, Hann, twiddles) runs at **construction / `configure()`**, never per sample.
 6. Sample type in the public streaming API is IEEE-754 `double` unless a header is explicitly templated. Do not silently switch to `float` in v1; SciPy tolerances assume `double`.
-7. Guard every sample: NaN/Inf must not poison IIR state. Replace non-finite input with `0` after raising the artifact flag, or skip the IIR update and emit `0`. Follow `SPEC.md`.
+7. Guard every sample with `is_usable()` / `usable_or_zero()`, not `std::isfinite` (which `-ffast-math` removes): NaN, Inf and corrupt huge values must not poison IIR state. Replace non-finite input with `0` after raising the artifact flag, or skip the IIR update and emit `0`. Follow `SPEC.md`.
 8. The dedicated test `biodsp_zero_alloc` overrides global `operator new` and asserts **zero** allocations across streaming loops. If you add a pipeline, extend that test.
 9. C API `*_create` / `*_destroy` may allocate. C `*_process` must not.
 10. No hidden global mutable DSP state. Each filter/pipeline instance is independent.
@@ -49,6 +49,7 @@ These are **hard invariants**. A PR that violates them is not mergeable.
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBIODSP_WARNINGS_AS_ERRORS=ON
 cmake --build build -j
 ctest --test-dir build --output-on-failure
+# Includes the C99 ABI executable `biodsp_c99`.
 
 # ASan + UBSan
 cmake -S . -B build-san -DCMAKE_BUILD_TYPE=Debug -DBIODSP_SANITIZE=ON -DBIODSP_WARNINGS_AS_ERRORS=ON
@@ -59,6 +60,10 @@ ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1:print_
 # Numerical validation against SciPy / NumPy
 python3 -m pip install -r requirements.txt
 python3 tests/validate_scipy.py --cli build/biodsp_cli --lib build/libbiodsp.so
+
+# ECG detection on MIT-BIH (downloads records from physionet.org on first use)
+python3 tests/validate_mitbih.py          # CI subset
+python3 tests/validate_mitbih.py --all    # all 48 records; run when the detector changes
 
 # Benchmarks
 ./build/biodsp_bench --json bench/results.json
@@ -95,6 +100,7 @@ Required flags for every C++ target: `-Wall -Wextra -Wpedantic`. CI also passes 
 - Notch matches `scipy.signal.iirnotch` with the same bound.
 - EEG Hann + radix-2 FFT band powers match the definition in `SPEC.md` within `1e-8` relative+absolute.
 - ECG R-peak times on clean synthetic ECG: median absolute error `<= 20 ms` after delay compensation; HR within `2 BPM` once locked; RMSSD within `5 ms` on the validation recording.
+- ECG detection on MIT-BIH meets the limits in `SPEC.md` §6.1. Synthetic ECG alone is not evidence that a detector change is good.
 
 If you change filter math, update `SPEC.md` **and** `tests/validate_scipy.py` in the same PR.
 
@@ -109,6 +115,7 @@ Copy this into the PR body and tick every item:
 - [ ] `ctest` passes in Release
 - [ ] `ctest` passes under ASan + UBSan with zero sanitizer reports
 - [ ] `python3 tests/validate_scipy.py` passes
+- [ ] ECG detector changed: `python3 tests/validate_mitbih.py --all` passes, results in the PR body
 - [ ] Benchmarks still run (`biodsp_bench` and `bench/bench_python.py`)
 - [ ] README benchmark table updated if performance-facing code changed
 - [ ] No secrets, no generated `build/` artifacts

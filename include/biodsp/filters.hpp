@@ -11,7 +11,9 @@ class ButterworthBandpass {
   bool configure(double fs, double low_hz, double high_hz, int order = 4) noexcept {
     SosCascade sos{};
     if (!design_butterworth_bandpass(fs, low_hz, high_hz, order, sos)) {
+      // A failed reconfigure must not keep the previous cascade.
       ready_ = false;
+      filter_.reset();
       return false;
     }
     fs_ = fs;
@@ -26,7 +28,10 @@ class ButterworthBandpass {
   void reset() noexcept { filter_.reset(); }
 
   [[nodiscard]] double process(double x) noexcept {
-    const double xin = finite_or_zero(x);
+    const double xin = usable_or_zero(x);
+    if (!ready_) {
+      return xin;
+    }
     return filter_.process(xin);
   }
 
@@ -69,9 +74,9 @@ class NotchFilter {
 
   [[nodiscard]] double process(double x) noexcept {
     if (!ready_) {
-      return finite_or_zero(x);
+      return usable_or_zero(x);
     }
-    return biquad_.process(finite_or_zero(x));
+    return biquad_.process(usable_or_zero(x));
   }
 
   [[nodiscard]] bool ready() const noexcept { return ready_; }
