@@ -95,6 +95,8 @@ When `|z1| + |z2| < 1e-30`, both are set to zero, so that silence does not run t
   5. Pair conjugate poles/zeros into SOS; normalize `a0 = 1`; apply gain on section 0.
 - SOS **section order and intra-section zero pairing may differ from SciPy**. The cascade transfer function must match.
 - `process(x)` returns the filtered sample.
+- Configuration rejects NaN, Inf and values outside the usable magnitude range (`is_usable`).
+- If `configure` fails, the object bypasses: `ready()` is false and `process` returns the guarded input. A failed reconfigure does not keep the previous coefficients.
 
 Default general-purpose order: `N = 4`.
 
@@ -113,7 +115,7 @@ b = gain * [1, -2 cos(w0_rad), 1]
 a = [1, -2 gain cos(w0_rad), 2 gain - 1]
 ```
 
-Default `Q = 30`. `f0` is typically `50` or `60`.
+Default `Q = 30`. `f0` is typically `50` or `60`. `fs`, `f0` and `Q` must be usable finite values; `fs = Inf` is rejected. If `configure` fails, `process` bypasses.
 
 Optional cascade helper: notch then bandpass, still zero-allocation.
 
@@ -135,7 +137,7 @@ Flags (bitmask):
 Streaming Pan-Tompkins, per sample:
 
 1. Artifact check on the raw sample. The first usable sample (§2) is taken as the electrode/ADC offset and subtracted from all input; unusable samples → `0` after offset removal. `filtered` therefore equals the filter output of `x − x[0]`.
-2. Optional 50/60 Hz notch (default **on**, `f0 = 50 Hz`, `Q = 30`).
+2. Optional 50/60 Hz notch (default **on**, `f0 = 50 Hz`, `Q = 30`). The notch is allowed for any `0 < f0 < fs/2`, including 60 Hz at `fs = 128`. `notch_active()` reports whether it is running.
 3. Butterworth bandpass `5–15 Hz`, order `N = 2` (two SOS). If `fs` is too low for 15 Hz, high cut is clamped to `0.4 * fs`.
 4. Derivative (Pan-Tompkins 5-point):
 
@@ -185,7 +187,7 @@ struct EcgSample {
 ### 3.8 EMG pipeline — `biodsp/emg.hpp`
 
 1. Artifact check; unusable samples (§2) → `0`.
-2. Optional notch (default on, 50 Hz).
+2. Optional notch (default on, 50 Hz), allowed up to Nyquist. `notch_active()` reports whether it is running. Negative `rms_window_s`, `onset_s` or `offset_s` are rejected before any `llround`.
 3. Butterworth bandpass default `20–450 Hz`, order `N = 4`. High cut clamped to `0.45 * fs`; if `fs <= 50`, low cut becomes `0.05 * fs`.
 4. Full-wave rectification: `|bp|`.
 5. Sliding RMS envelope over `round(0.100 * fs)` samples: `sqrt(mean(rect^2))`.
@@ -250,10 +252,16 @@ Implementation: `src/biodsp_c.cpp`
 Library: `libbiodsp.so` / `libbiodsp.a`
 
 - Opaque handles, `biodsp_status` enum (`BIODSP_OK = 0`).
-- Create functions allocate the C++ object; destroy frees it.
+- Create functions allocate the C++ object; destroy frees it. Every create sets `*out = NULL` before validating arguments.
 - `biodsp_*_process` is one sample in, one sample/struct out.
 - Structs are standard-layout, `double` / `int32` / `int64` fields, suitable for `ctypes`.
 - No C++ types in the header. Compiles as C99.
+- ECG, EMG and EEG config structs start with `struct_size`. Call `biodsp_*_config_init`, then `biodsp_*_create_with_config`. The older `*_create` helpers remain and use the same defaults.
+- Config exposes passband, order, notch, `rail` and `flatline_eps`. EMG also exposes RMS/onset/offset windows and threshold. EEG exposes window, hop, rail and flatline epsilon.
+- Default ECG/EMG rail remains `5.0`; callers with ADC counts or microvolts must set `rail`.
+- `biodsp_ecg_notch_active` / `biodsp_emg_notch_active` report whether the notch is running.
+- An EEG handle stores only the requested window size.
+- The shared library exports `biodsp_*` symbols only. `SOVERSION` is 1. Static consumers define `BIODSP_STATIC` (CMake does this) so Windows headers do not `dllimport`.
 
 Handles:
 
@@ -273,7 +281,7 @@ Commands: `filter`, `notch`, `ecg`, `emg`, `eeg`.
 Common options:
 
 - `--fs <Hz>`
-- `--input <path>` CSV, one sample per line (optional header skipped)
+- `--input <path>` CSV, one sample per line (optional header skipped). Comma-separated rows such as `timestamp,value` use the last field by default; `--column N` selects a 0-based field.
 - `--synthetic` use the built-in generator
 - `--duration <sec>` synthetic length
 - `--output <path>` default stdout

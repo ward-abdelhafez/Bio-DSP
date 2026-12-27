@@ -1,4 +1,5 @@
 #include "biodsp/biodsp.hpp"
+#include "biodsp/biodsp_c.h"
 
 #include <atomic>
 #include <cstdlib>
@@ -10,6 +11,7 @@ std::atomic<std::size_t> g_allocs{0};
 std::atomic<bool> g_count{false};
 }  // namespace
 
+#if !defined(__SANITIZE_ADDRESS__)
 void* operator new(std::size_t n) {
   if (g_count.load(std::memory_order_relaxed)) {
     g_allocs.fetch_add(1, std::memory_order_relaxed);
@@ -26,10 +28,20 @@ void* operator new(std::size_t n) {
 
 void* operator new[](std::size_t n) { return operator new(n); }
 
+void* operator new(std::size_t n, const std::nothrow_t&) noexcept {
+  try {
+    return operator new(n);
+  } catch (...) {
+    return nullptr;
+  }
+}
+
 void operator delete(void* p) noexcept { std::free(p); }
 void operator delete[](void* p) noexcept { std::free(p); }
 void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
+void operator delete(void* p, const std::nothrow_t&) noexcept { std::free(p); }
+#endif
 
 int main() {
   biodsp::ButterworthBandpass bp;
@@ -64,6 +76,22 @@ int main() {
     return 1;
   }
 
+  biodsp_bandpass* c_bp = nullptr;
+  biodsp_notch* c_nt = nullptr;
+  biodsp_artifact* c_ar = nullptr;
+  biodsp_ecg* c_ecg = nullptr;
+  biodsp_emg* c_emg = nullptr;
+  biodsp_eeg* c_eeg = nullptr;
+  if (biodsp_bandpass_create(&c_bp, 250.0, 5.0, 15.0, 4) != BIODSP_OK ||
+      biodsp_notch_create(&c_nt, 250.0, 50.0, 30.0) != BIODSP_OK ||
+      biodsp_artifact_create(&c_ar, 64, 5.0, 1e-6) != BIODSP_OK ||
+      biodsp_ecg_create(&c_ecg, 250.0, 1, 50.0) != BIODSP_OK ||
+      biodsp_emg_create(&c_emg, 1000.0, 0.05, 1, 50.0) != BIODSP_OK ||
+      biodsp_eeg_create(&c_eeg, 256.0, 256, 128) != BIODSP_OK) {
+    std::cerr << "C API create failed\n";
+    return 1;
+  }
+
   // Warm-up outside the counted region.
   for (int i = 0; i < 64; ++i) {
     (void)bp.process(0.01 * i);
@@ -72,6 +100,15 @@ int main() {
     (void)emg.process(emg_gen.next());
     (void)eeg.process(eeg_gen.next());
     (void)art.update(0.01 * i);
+    (void)biodsp_bandpass_process(c_bp, 0.01 * i);
+    (void)biodsp_notch_process(c_nt, 0.01 * i);
+    (void)biodsp_artifact_process(c_ar, 0.01 * i);
+    biodsp_ecg_sample ces{};
+    biodsp_emg_sample cms{};
+    biodsp_eeg_sample cgs{};
+    (void)biodsp_ecg_process(c_ecg, 0.01 * i, &ces);
+    (void)biodsp_emg_process(c_emg, 0.01 * i, &cms);
+    (void)biodsp_eeg_process(c_eeg, 0.01 * i, &cgs);
   }
 
   g_allocs.store(0);
@@ -91,16 +128,40 @@ int main() {
     const auto ms = emg.process(xm);
     const auto gs = eeg.process(xg);
     volatile auto flags = art.update(xe);
+    volatile double cy1 = biodsp_bandpass_process(c_bp, xe);
+    volatile double cy2 = biodsp_notch_process(c_nt, xe);
+    volatile auto cflags = biodsp_artifact_process(c_ar, xe);
+    biodsp_ecg_sample ces{};
+    biodsp_emg_sample cms{};
+    biodsp_eeg_sample cgs{};
+    (void)biodsp_ecg_process(c_ecg, xe, &ces);
+    (void)biodsp_emg_process(c_emg, xm, &cms);
+    (void)biodsp_eeg_process(c_eeg, xg, &cgs);
     (void)y1;
     (void)y2;
     (void)es;
     (void)ms;
     (void)gs;
     (void)flags;
+    (void)cy1;
+    (void)cy2;
+    (void)cflags;
   }
   g_count.store(false);
 
+  biodsp_bandpass_destroy(c_bp);
+  biodsp_notch_destroy(c_nt);
+  biodsp_artifact_destroy(c_ar);
+  biodsp_ecg_destroy(c_ecg);
+  biodsp_emg_destroy(c_emg);
+  biodsp_eeg_destroy(c_eeg);
+
   const std::size_t n = g_allocs.load();
   std::cout << "streaming allocations=" << n << "\n";
+#if defined(__SANITIZE_ADDRESS__)
+  // ASan owns operator new; the counted loops still exercise the C process path.
+  return 0;
+#else
   return n == 0 ? 0 : 1;
+#endif
 }

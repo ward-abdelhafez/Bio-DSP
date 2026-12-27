@@ -1,0 +1,75 @@
+#include "harness.hpp"
+
+#include "biodsp/biodsp.hpp"
+#include "biodsp/biodsp_c.h"
+
+#include <cmath>
+#include <cstdint>
+#include <limits>
+
+int test_pr_c() {
+  const int start = g_failures;
+
+  // Failed bandpass reconfigure must bypass, not keep the old cascade.
+  biodsp::ButterworthBandpass bp;
+  EXPECT_TRUE(bp.configure(250.0, 5.0, 15.0, 4));
+  for (int i = 0; i < 40; ++i) {
+    (void)bp.process(std::sin(0.2 * i));
+  }
+  EXPECT_TRUE(!bp.configure(250.0, 40.0, 10.0, 4));
+  EXPECT_TRUE(!bp.ready());
+  EXPECT_NEAR(bp.process(0.37), 0.37, 0.0);
+
+  // Notch must reject Inf sample rate.
+  biodsp::NotchFilter notch;
+  EXPECT_TRUE(!notch.configure(std::numeric_limits<double>::infinity(), 50.0, 30.0));
+  EXPECT_TRUE(!notch.ready());
+
+  // 60 Hz notch at fs = 128 must stay active.
+  biodsp::EcgPipeline ecg;
+  biodsp::EcgConfig ec;
+  ec.fs = 128.0;
+  ec.enable_notch = true;
+  ec.notch_hz = 60.0;
+  EXPECT_TRUE(ecg.configure(ec));
+  EXPECT_TRUE(ecg.notch_active());
+
+  biodsp::EmgPipeline emg;
+  biodsp::EmgConfig mc;
+  mc.fs = 128.0;
+  mc.high_hz = 50.0;
+  mc.enable_notch = true;
+  mc.notch_hz = 60.0;
+  EXPECT_TRUE(emg.configure(mc));
+  EXPECT_TRUE(emg.notch_active());
+
+  // Negative EMG durations are rejected before llround.
+  mc.rms_window_s = -0.1;
+  EXPECT_TRUE(!emg.configure(mc));
+
+  // Configurable rail: ADC counts must not look saturated at the default 5.0.
+  ec.fs = 250.0;
+  ec.notch_hz = 50.0;
+  ec.rail = 2048.0;
+  EXPECT_TRUE(ecg.configure(ec));
+  const auto sample = ecg.process(100.0);
+  EXPECT_EQ(sample.artifacts & biodsp::kArtifactSaturation, 0u);
+
+  // C artifact create clears *out before rejecting the window.
+  biodsp_artifact* ar = reinterpret_cast<biodsp_artifact*>(static_cast<std::uintptr_t>(1));
+  EXPECT_EQ(biodsp_artifact_create(&ar, 3, 1.0, 1e-9), BIODSP_ERR_INVALID_ARG);
+  EXPECT_TRUE(ar == nullptr);
+
+  biodsp_ecg_config cfg;
+  biodsp_ecg_config_init(&cfg);
+  EXPECT_EQ(cfg.struct_size, sizeof(cfg));
+  cfg.rail = 4096.0;
+  biodsp_ecg* h = nullptr;
+  EXPECT_EQ(biodsp_ecg_create_with_config(&h, &cfg), BIODSP_OK);
+  biodsp_ecg_sample cs{};
+  EXPECT_EQ(biodsp_ecg_process(h, 50.0, &cs), BIODSP_OK);
+  EXPECT_EQ(cs.artifacts & 1u, 0u);
+  biodsp_ecg_destroy(h);
+
+  return g_failures - start;
+}

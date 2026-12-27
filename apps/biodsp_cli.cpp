@@ -26,6 +26,7 @@ struct Options {
   double threshold = 0.05;
   int notch = 1;
   double notch_hz = 50.0;
+  int column = -1;  // -1: last field when a comma is present, else the only field
 };
 
 void usage() {
@@ -37,7 +38,8 @@ void usage() {
       << "  biodsp_cli ecg    --fs HZ [--notch 0|1] [--notch-hz HZ] (--input CSV | --synthetic)\n"
       << "  biodsp_cli emg    --fs HZ [--threshold T] (--input CSV | --synthetic)\n"
       << "  biodsp_cli eeg    --fs HZ [--window 128|256|512|1024] [--hop N] (--input CSV | --synthetic)\n"
-      << "Common: --duration SEC  --output PATH\n";
+      << "Common: --duration SEC  --output PATH  --column N\n"
+      << "CSV: one sample per line, or comma-separated rows. Default value column is the last field.\n";
 }
 
 bool parse_double(const char* s, double& out) {
@@ -110,6 +112,11 @@ bool parse_args(int argc, char** argv, Options& opt) {
     } else if (a == "--notch-hz") {
       const char* v = need("--notch-hz");
       if (!v || !parse_double(v, opt.notch_hz)) return false;
+    } else if (a == "--column") {
+      const char* v = need("--column");
+      if (!v) return false;
+      opt.column = std::atoi(v);
+      if (opt.column < 0) return false;
     } else if (a == "--help" || a == "-h") {
       return false;
     } else {
@@ -120,7 +127,40 @@ bool parse_args(int argc, char** argv, Options& opt) {
   return true;
 }
 
-bool load_csv(const std::string& path, std::vector<double>& samples) {
+bool parse_field(const std::string& line, int column, double& out) {
+  int idx = 0;
+  std::size_t start = 0;
+  while (start <= line.size()) {
+    const std::size_t comma = line.find(',', start);
+    if (idx == column) {
+      char* parsed_end = nullptr;
+      const double v = std::strtod(line.c_str() + start, &parsed_end);
+      if (parsed_end == line.c_str() + start) {
+        return false;
+      }
+      out = v;
+      return true;
+    }
+    if (comma == std::string::npos) {
+      break;
+    }
+    start = comma + 1;
+    ++idx;
+  }
+  return false;
+}
+
+int field_count(const std::string& line) {
+  int n = 1;
+  for (char c : line) {
+    if (c == ',') {
+      ++n;
+    }
+  }
+  return n;
+}
+
+bool load_csv(const std::string& path, std::vector<double>& samples, int column) {
   std::ifstream in(path);
   if (!in) {
     std::cerr << "failed to open " << path << "\n";
@@ -131,20 +171,11 @@ bool load_csv(const std::string& path, std::vector<double>& samples) {
     if (line.empty()) {
       continue;
     }
-    char* end = nullptr;
-    const double v = std::strtod(line.c_str(), &end);
-    if (end == line.c_str()) {
-      // header or timestamp,value
-      const auto comma = line.find(',');
-      if (comma == std::string::npos) {
-        continue;
-      }
-      const double v2 = std::strtod(line.c_str() + comma + 1, &end);
-      if (end == line.c_str() + comma + 1) {
-        continue;
-      }
-      samples.push_back(v2);
-      continue;
+    const int nfields = field_count(line);
+    const int use = column >= 0 ? column : (nfields > 1 ? nfields - 1 : 0);
+    double v = 0.0;
+    if (!parse_field(line, use, v)) {
+      continue;  // header or malformed row
     }
     samples.push_back(v);
   }
@@ -318,7 +349,7 @@ int main(int argc, char** argv) {
       return 1;
     }
   } else if (!opt.input.empty()) {
-    if (!load_csv(opt.input, samples)) {
+    if (!load_csv(opt.input, samples, opt.column)) {
       return 1;
     }
   } else {

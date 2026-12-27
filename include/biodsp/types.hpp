@@ -28,6 +28,10 @@ inline bool is_usable(double x) noexcept {
 
 inline double usable_or_zero(double x) noexcept { return is_usable(x) ? x : 0.0; }
 
+// Configuration values must be usable (finite and inside the ADC magnitude
+// range) so that later comparisons and llround cannot see NaN or Inf.
+inline bool is_usable_config(double x) noexcept { return is_usable(x); }
+
 enum ArtifactFlag : std::uint32_t {
   kArtifactNone = 0,
   kArtifactSaturation = 1u << 0,
