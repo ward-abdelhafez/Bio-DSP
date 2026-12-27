@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.2.1
+
+Packaging only: signal processing and results are the same as in 1.2.0.
 
 - **Arduino and PlatformIO packages.** Sketches use `#include <BioDSP.h>`, or `<BioDSP_C.h>` for the C API.
 - New starter sketch, `examples/heart_rate`.
