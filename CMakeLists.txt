@@ -83,6 +83,7 @@ if(BIODSP_BUILD_TESTS)
     tests/test_robustness.cpp
     tests/test_c_api.cpp
     tests/test_pr_c.cpp
+    tests/test_float.cpp
   )
   target_include_directories(biodsp_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
   target_link_libraries(biodsp_tests PRIVATE biodsp)

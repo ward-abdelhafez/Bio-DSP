@@ -23,20 +23,26 @@ struct EcgConfig {
   double flatline_eps = 1.0e-6;
 };
 
-struct EcgSample {
-  double filtered = 0.0;
-  double integrated = 0.0;
+template <typename T>
+struct BasicEcgSample {
+  T filtered = T(0);
+  T integrated = T(0);
   bool r_peak = false;
   std::int64_t r_index = -1;
-  double bpm = 0.0;
-  double rmssd_ms = 0.0;
-  double sdnn_ms = 0.0;
+  T bpm = T(0);
+  T rmssd_ms = T(0);
+  T sdnn_ms = T(0);
   std::uint32_t artifacts = 0;
   std::int64_t sample_index = -1;
 };
+using EcgSample = BasicEcgSample<double>;
 
-class EcgPipeline {
+// T is the sample type: double, or float for chips without a double-precision FPU.
+// RR intervals and HRV are computed once per beat, always in double.
+template <typename T>
+class BasicEcgPipeline {
  public:
+  using Sample = BasicEcgSample<T>;
   static constexpr std::size_t kMaxFsWindow = 1024;
   static constexpr std::size_t kRrCapacity = 32;
   static constexpr std::size_t kMaxMwiWindow = 320;    // 150 ms at 2 kHz is 300
@@ -51,6 +57,8 @@ class EcgPipeline {
       return false;
     }
     cfg_ = cfg;
+    rail_ = static_cast<T>(cfg.rail);
+    flat_variance_ = cfg.flatline_eps * cfg.flatline_eps;
     double high = cfg.high_hz;
     if (high >= 0.45 * cfg.fs) {
       high = 0.40 * cfg.fs;
@@ -106,27 +114,27 @@ class EcgPipeline {
     last_r_index_ = -1;
     last_qrs_mwi_index_ = -1;
     last_activity_ = 0;
-    last_slope_ = 0.0;
-    mean_rr_samples_ = 0.0;
+    last_slope_ = T(0.0);
+    mean_rr_samples_ = T(0.0);
     flat_run_ = 0;
-    offset_ = 0.0;
+    offset_ = T(0.0);
     have_offset_ = false;
     bpm_ = 0.0;
     rmssd_ = 0.0;
     sdnn_ = 0.0;
   }
 
-  EcgSample process(double x) noexcept {
-    EcgSample out{};
+  Sample process(T x) noexcept {
+    Sample out{};
     if (!ready_) {
       return out;
     }
     ++sample_index_;
     out.sample_index = sample_index_;
     out.artifacts = artifact_flags(x);
-    out.bpm = bpm_;
-    out.rmssd_ms = rmssd_;
-    out.sdnn_ms = sdnn_;
+    out.bpm = static_cast<T>(bpm_);
+    out.rmssd_ms = static_cast<T>(rmssd_);
+    out.sdnn_ms = static_cast<T>(sdnn_);
     if (lead_off(x, out.artifacts)) {
       return out;
     }
@@ -137,7 +145,7 @@ class EcgPipeline {
       offset_ = x;
       have_offset_ = true;
     }
-    double y = is_usable(x) ? x - offset_ : 0.0;
+    T y = is_usable(x) ? x - offset_ : T(0.0);
     if (notch_enabled_) {
       y = notch_.process(y);
     }
@@ -145,22 +153,22 @@ class EcgPipeline {
     y = bp_.process(y);
     out.filtered = y;
 
-    const double d = (2.0 * y + d1_ - d3_ - 2.0 * d4_) / 8.0;
+    const T d = (T(2.0) * y + d1_ - d3_ - T(2.0) * d4_) / T(8.0);
     d4_ = d3_;
     d3_ = d2_;
     d2_ = d1_;
     d1_ = y;
-    const double sq = d * d;
+    const T sq = d * d;
     mwi_.push(sq);
-    const double integ = mwi_.mean();
+    const T integ = mwi_.mean();
     out.integrated = integ;
 
     slope_hist_.push(std::abs(d));
     detect(integ, out);
 
-    out.bpm = bpm_;
-    out.rmssd_ms = rmssd_;
-    out.sdnn_ms = sdnn_;
+    out.bpm = static_cast<T>(bpm_);
+    out.rmssd_ms = static_cast<T>(rmssd_);
+    out.sdnn_ms = static_cast<T>(sdnn_);
     return out;
   }
 
@@ -170,24 +178,24 @@ class EcgPipeline {
 
  private:
   struct Peak {
-    double value = 0.0;       // MWI height
-    double slope = 0.0;       // max |derivative| over the MWI window ending at the peak
+    T value = T(0.0);       // MWI height
+    T slope = T(0.0);       // max |derivative| over the MWI window ending at the peak
     std::int64_t index = -1;  // MWI peak sample
     std::int64_t r_index = -1;
   };
 
-  std::uint32_t artifact_flags(double x) noexcept {
+  std::uint32_t artifact_flags(T x) noexcept {
     std::uint32_t flags = kArtifactNone;
     if (!is_usable(x)) {
       flags |= kArtifactNonFinite;
-      art_stats_.push(0.0);
+      art_stats_.push(T(0));
       return flags;
     }
-    if (std::abs(x) >= cfg_.rail) {
+    if (std::abs(x) >= rail_) {
       flags |= kArtifactSaturation;
     }
     art_stats_.push(x);
-    if (art_stats_.full() && art_stats_.stddev() <= cfg_.flatline_eps) {
+    if (art_stats_.full() && art_stats_.variance() <= flat_variance_) {
       flags |= kArtifactFlatline;
     }
     return flags;
@@ -199,13 +207,13 @@ class EcgPipeline {
     mwi_.reset();
     raw_hist_.reset();
     slope_hist_.reset();
-    d1_ = d2_ = d3_ = d4_ = 0.0;
-    prev_integ_ = 0.0;
-    peak_value_ = 0.0;
+    d1_ = d2_ = d3_ = d4_ = T(0.0);
+    prev_integ_ = T(0.0);
+    peak_value_ = T(0.0);
     peak_index_ = -1;
     candidate_ = Peak{};
-    spki_ = npki_ = threshold1_ = threshold2_ = 0.0;
-    learn_max_ = 0.0;
+    spki_ = npki_ = threshold1_ = threshold2_ = T(0.0);
+    learn_max_ = T(0.0);
     learned_ = false;
     rr_linked_ = false;
   }
@@ -213,7 +221,7 @@ class EcgPipeline {
   // A trace that stays flat is a detached lead: decaying thresholds would end up
   // tracking noise, and an RR interval across the gap is meaningless. Hold the
   // chain in reset and relearn from the first live sample.
-  bool lead_off(double x, std::uint32_t artifacts) noexcept {
+  bool lead_off(T x, std::uint32_t artifacts) noexcept {
     if ((artifacts & kArtifactFlatline) == 0) {
       flat_run_ = 0;
       return false;
@@ -234,16 +242,16 @@ class EcgPipeline {
 
   // Peak picker on the MWI. A peak is confirmed once the MWI has halved, so ripples
   // on the plateau of one QRS stay one peak, or after a refractory period at most.
-  void detect(double integ, EcgSample& out) noexcept {
-    if (peak_value_ > 0.0 ? integ > peak_value_ : integ > prev_integ_) {
+  void detect(T integ, Sample& out) noexcept {
+    if (peak_value_ > T(0.0) ? integ > peak_value_ : integ > prev_integ_) {
       peak_value_ = integ;
       peak_index_ = sample_index_;
-    } else if (peak_value_ > 0.0 &&
-               (integ <= 0.5 * peak_value_ || sample_index_ - peak_index_ >= refractory())) {
+    } else if (peak_value_ > T(0.0) &&
+               (integ <= T(0.5) * peak_value_ || sample_index_ - peak_index_ >= refractory())) {
       if (learned_) {
         classify(measure_peak(), out);
       }
-      peak_value_ = 0.0;
+      peak_value_ = T(0.0);
     }
     prev_integ_ = integ;
 
@@ -257,20 +265,20 @@ class EcgPipeline {
     }
   }
 
-  void learn(double integ) noexcept {
+  void learn(T integ) noexcept {
     learn_max_ = std::max(learn_max_, integ);
     if (sample_index_ - learn_start_ + 1 < learn_samples_) {
       return;
     }
     learn_start_ = sample_index_ + 1;
-    if (!(learn_max_ > 0.0)) {
+    if (!(learn_max_ > T(0.0))) {
       return;  // nothing seen yet; try the next window
     }
     // A start-up artifact can leave this too high; decay_if_silent() recovers. Too
     // low is worse: at slow rates the window may hold one beat and mostly noise.
-    spki_ = 0.5 * learn_max_;
-    npki_ = 0.05 * learn_max_;
-    learn_max_ = 0.0;
+    spki_ = T(0.5) * learn_max_;
+    npki_ = T(0.05) * learn_max_;
+    learn_max_ = T(0.0);
     update_thresholds();
     learned_ = true;
     last_activity_ = sample_index_;
@@ -295,19 +303,19 @@ class EcgPipeline {
   [[nodiscard]] std::int64_t locate_r(std::size_t age) const noexcept {
     const std::size_t first = std::max<std::size_t>(1, age);
     const std::size_t last = age + refractory_;
-    double mean = 0.0;
+    T mean = T(0.0);
     for (std::size_t k = first; k <= last; ++k) {
       mean += raw_hist_.ago(k);
     }
-    mean /= static_cast<double>(last - first + 1);
+    mean /= static_cast<T>(last - first + 1);
 
-    double above = 0.0;
-    double below = 0.0;
+    T above = T(0.0);
+    T below = T(0.0);
     std::size_t k_above = first;
     std::size_t k_below = first;
     for (std::size_t k = first; k <= last; ++k) {
-      const double v =
-          (raw_hist_.ago(k - 1) + raw_hist_.ago(k) + raw_hist_.ago(k + 1)) / 3.0 - mean;
+      const T v =
+          (raw_hist_.ago(k - 1) + raw_hist_.ago(k) + raw_hist_.ago(k + 1)) / T(3.0) - mean;
       if (v > above) {
         above = v;
         k_above = k;
@@ -317,22 +325,22 @@ class EcgPipeline {
         k_below = k;
       }
     }
-    const std::size_t k = below > 1.25 * above ? k_below : k_above;
+    const std::size_t k = below > T(1.25) * above ? k_below : k_above;
     return sample_index_ - static_cast<std::int64_t>(k);
   }
 
-  void classify(const Peak& p, EcgSample& out) noexcept {
+  void classify(const Peak& p, Sample& out) noexcept {
     const bool have_qrs = last_r_index_ >= 0;
     const std::int64_t since = p.index - last_qrs_mwi_index_;
     if (have_qrs && (since < refractory() || p.r_index - last_r_index_ < refractory())) {
       return;  // still the previous beat: neither signal nor noise
     }
-    const bool t_wave = have_qrs && since < t_wave_window_ && p.slope < 0.5 * last_slope_;
+    const bool t_wave = have_qrs && since < t_wave_window_ && p.slope < T(0.5) * last_slope_;
     if (!t_wave && p.value > threshold1_) {
-      accept_qrs(p, 0.125, out);
+      accept_qrs(p, T(0.125), out);
       return;
     }
-    npki_ += 0.125 * (std::min(p.value, spki_) - npki_);
+    npki_ += T(0.125) * (std::min(p.value, spki_) - npki_);
     update_thresholds();
     if (!t_wave && p.value > candidate_.value) {
       candidate_ = p;
@@ -341,10 +349,10 @@ class EcgPipeline {
 
   // Runs every sample: a missed beat is recovered on time rather than when the
   // next MWI peak happens to arrive.
-  void searchback(EcgSample& out) noexcept {
-    if (candidate_.value > threshold2_ && mean_rr_samples_ > 0.0 && rr_linked_ &&
-        static_cast<double>(sample_index_ - last_qrs_mwi_index_) > 1.66 * mean_rr_samples_) {
-      accept_qrs(candidate_, 0.25, out);
+  void searchback(Sample& out) noexcept {
+    if (candidate_.value > threshold2_ && mean_rr_samples_ > T(0.0) && rr_linked_ &&
+        static_cast<T>(sample_index_ - last_qrs_mwi_index_) > T(1.66) * mean_rr_samples_) {
+      accept_qrs(candidate_, T(0.25), out);
     }
   }
 
@@ -355,15 +363,15 @@ class EcgPipeline {
       return;
     }
     last_activity_ += silence_ / 4;
-    spki_ *= 0.5;
-    npki_ *= 0.5;
+    spki_ *= T(0.5);
+    npki_ *= T(0.5);
     update_thresholds();
   }
 
   // By value: searchback passes candidate_, which is cleared here.
-  void accept_qrs(Peak p, double gain, EcgSample& out) noexcept {
+  void accept_qrs(Peak p, T gain, Sample& out) noexcept {
     // Clamp the update so that one artifact cannot lift the level out of reach.
-    spki_ += gain * (std::min(p.value, 4.0 * spki_) - spki_);
+    spki_ += gain * (std::min(p.value, T(4.0) * spki_) - spki_);
     update_thresholds();
     candidate_ = Peak{};
 
@@ -386,8 +394,8 @@ class EcgPipeline {
   }
 
   void update_thresholds() noexcept {
-    threshold1_ = npki_ + 0.25 * (spki_ - npki_);
-    threshold2_ = 0.5 * threshold1_;
+    threshold1_ = npki_ + T(0.25) * (spki_ - npki_);
+    threshold2_ = T(0.5) * threshold1_;
   }
 
   void update_hrv() noexcept {
@@ -395,7 +403,7 @@ class EcgPipeline {
     for (std::size_t i = 0; i < rr_.size(); ++i) {
       total += rr_[i];
     }
-    mean_rr_samples_ = total / static_cast<double>(rr_.size()) * cfg_.fs / 1000.0;
+    mean_rr_samples_ = static_cast<T>(total / static_cast<double>(rr_.size()) * cfg_.fs / 1000.0);
     if (rr_.size() >= 2) {
       double sum = 0.0;
       for (std::size_t i = 0; i < rr_.size(); ++i) {
@@ -427,12 +435,12 @@ class EcgPipeline {
   }
 
   EcgConfig cfg_{};
-  ButterworthBandpass bp_{};
-  NotchFilter notch_{};
-  MovingMean<kMaxMwiWindow> mwi_{};
-  RuntimeWindowStats<kMaxFsWindow> art_stats_{};
-  DelayLine<kMaxPeakHistory> raw_hist_{};
-  DelayLine<kMaxPeakHistory> slope_hist_{};
+  BasicButterworthBandpass<T> bp_{};
+  BasicNotchFilter<T> notch_{};
+  MovingMean<kMaxMwiWindow, T> mwi_{};
+  RuntimeWindowStats<kMaxFsWindow, T> art_stats_{};
+  DelayLine<kMaxPeakHistory, T> raw_hist_{};
+  DelayLine<kMaxPeakHistory, T> slope_hist_{};
   RingBuffer<double, kRrCapacity> rr_{};
   Peak candidate_{};
   std::size_t mwi_len_ = 1;
@@ -449,12 +457,14 @@ class EcgPipeline {
   std::int64_t last_r_index_ = -1;
   std::int64_t last_qrs_mwi_index_ = -1;
   std::int64_t last_activity_ = 0;
-  double offset_ = 0.0;
-  double d1_ = 0.0, d2_ = 0.0, d3_ = 0.0, d4_ = 0.0;
-  double prev_integ_ = 0.0, peak_value_ = 0.0, last_slope_ = 0.0;
-  double spki_ = 0.0, npki_ = 0.0, threshold1_ = 0.0, threshold2_ = 0.0;
-  double learn_max_ = 0.0;
-  double mean_rr_samples_ = 0.0;
+  double flat_variance_ = 0.0;
+  T rail_ = T(0);
+  T offset_ = T(0);
+  T d1_ = T(0), d2_ = T(0), d3_ = T(0), d4_ = T(0);
+  T prev_integ_ = T(0), peak_value_ = T(0), last_slope_ = T(0);
+  T spki_ = T(0), npki_ = T(0), threshold1_ = T(0), threshold2_ = T(0);
+  T learn_max_ = T(0);
+  T mean_rr_samples_ = T(0);
   double bpm_ = 0.0, rmssd_ = 0.0, sdnn_ = 0.0;
   bool have_offset_ = false;
   bool rr_linked_ = false;
@@ -462,5 +472,8 @@ class EcgPipeline {
   bool learned_ = false;
   bool ready_ = false;
 };
+
+using EcgPipeline = BasicEcgPipeline<double>;
+using EcgPipelineF = BasicEcgPipeline<float>;
 
 }  // namespace biodsp

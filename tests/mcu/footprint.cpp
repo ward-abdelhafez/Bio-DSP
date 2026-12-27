@@ -1,22 +1,22 @@
 // One pipeline per build, used to measure code size (BIODSP_FOOTPRINT: 0 none,
-// 1 ECG, 2 EMG, 3 EEG with a 256-sample window). Built without exceptions or RTTI.
+// 1 ECG, 2 EMG, 3 EEG with a 256-sample window) and sample type (BIODSP_SAMPLE). Built without exceptions or RTTI.
 #include "biodsp/biodsp.hpp"
 
-volatile double g_in = 0.0;
-volatile double g_sink = 0.0;
+volatile BIODSP_SAMPLE g_in = 0;
+volatile BIODSP_SAMPLE g_sink = 0;
 
 #if BIODSP_FOOTPRINT == 1
-biodsp::EcgPipeline g_pipe;
+biodsp::BasicEcgPipeline<BIODSP_SAMPLE> g_pipe;
 biodsp::EcgConfig g_cfg;
-static double step(double x) { return g_pipe.process(x).bpm; }
+static BIODSP_SAMPLE step(BIODSP_SAMPLE x) { return g_pipe.process(x).bpm; }
 #elif BIODSP_FOOTPRINT == 2
-biodsp::EmgPipeline g_pipe;
+biodsp::BasicEmgPipeline<BIODSP_SAMPLE> g_pipe;
 biodsp::EmgConfig g_cfg;
-static double step(double x) { return g_pipe.process(x).envelope; }
+static BIODSP_SAMPLE step(BIODSP_SAMPLE x) { return g_pipe.process(x).envelope; }
 #elif BIODSP_FOOTPRINT == 3
-biodsp::EegPipeline<256> g_pipe;
+biodsp::EegPipeline<256, BIODSP_SAMPLE> g_pipe;
 biodsp::EegConfig g_cfg;
-static double step(double x) { return g_pipe.process(x).bands.alpha_rel; }
+static BIODSP_SAMPLE step(BIODSP_SAMPLE x) { return g_pipe.process(x).bands.alpha_rel; }
 #endif
 
 int main() {

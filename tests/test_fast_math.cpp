@@ -26,8 +26,10 @@ int main() {
     biodsp::EcgPipeline ecg;
     biodsp::EmgPipeline emg;
     biodsp::EegPipeline<128> eeg;
+    biodsp::EcgPipelineF ecg_f;
+    biodsp::EegPipelineF<128> eeg_f;
     if (!bp.configure(250.0, 5.0, 15.0) || !ecg.configure({}) || !emg.configure({}) ||
-        !eeg.configure({})) {
+        !eeg.configure({}) || !ecg_f.configure({}) || !eeg_f.configure({})) {
       return 1;
     }
     biodsp::Lcg rng(2);
@@ -38,11 +40,15 @@ int main() {
       const auto a = ecg.process(x);
       const auto b = emg.process(x);
       const auto c = eeg.process(x);
+      const auto d = ecg_f.process(static_cast<float>(x));
+      const auto e = eeg_f.process(static_cast<float>(x));
       if (i == 100) {
-        flagged = (a.artifacts & b.artifacts & c.artifacts & biodsp::kArtifactNonFinite) != 0;
+        flagged = (a.artifacts & b.artifacts & c.artifacts & d.artifacts & e.artifacts & biodsp::kArtifactNonFinite) != 0;
       }
       finite = finite && finite_bits(bp.process(x)) && finite_bits(a.integrated) &&
-               finite_bits(b.envelope) && finite_bits(c.bands.alpha_abs);
+               finite_bits(b.envelope) && finite_bits(c.bands.alpha_abs) &&
+               finite_bits(static_cast<double>(d.integrated)) &&
+               finite_bits(static_cast<double>(e.bands.alpha_abs));
     }
     if (!flagged || !finite) {
       std::printf("%s: flagged=%d finite=%d\n", text, flagged, finite);

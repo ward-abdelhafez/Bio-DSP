@@ -40,3 +40,4 @@ int test_eeg();
 int test_robustness();
 int test_c_api();
 int test_pr_c();
+int test_float();

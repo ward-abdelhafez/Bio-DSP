@@ -47,6 +47,9 @@ int main() {
   biodsp::EcgPipeline ecg;
   biodsp::EmgPipeline emg;
   biodsp::EegPipeline<256> eeg;
+  biodsp::EcgPipelineF ecg_f;
+  biodsp::EmgPipelineF emg_f;
+  biodsp::EegPipelineF<256> eeg_f;
   biodsp::ArtifactDetector<64> art;
   biodsp::SyntheticEcg ecg_gen;
   biodsp::SyntheticEmg emg_gen;
@@ -68,7 +71,7 @@ int main() {
   smc.fs = 1000.0;
   biodsp::SyntheticEegConfig sgc;
   sgc.fs = 256.0;
-  if (!ecg.configure(ec) || !emg.configure(mc) || !eeg.configure(gc) || !ecg_gen.configure(sec) ||
+  if (!ecg_f.configure(ec) || !emg_f.configure(mc) || !eeg_f.configure(gc) || !ecg.configure(ec) || !emg.configure(mc) || !eeg.configure(gc) || !ecg_gen.configure(sec) ||
       !emg_gen.configure(smc) || !eeg_gen.configure(sgc)) {
     std::cerr << "pipeline configure failed\n";
     return 1;
@@ -126,6 +129,9 @@ int main() {
     const auto ms = emg.process(xm);
     const auto gs = eeg.process(xg);
     volatile auto flags = art.update(xe);
+    (void)ecg_f.process(static_cast<float>(xe));
+    (void)emg_f.process(static_cast<float>(xm));
+    (void)eeg_f.process(static_cast<float>(xg));
     volatile double cy1 = biodsp_bandpass_process(c_bp, xe);
     volatile double cy2 = biodsp_notch_process(c_nt, xe);
     volatile auto cflags = biodsp_artifact_process(c_ar, xe);

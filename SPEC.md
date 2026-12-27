@@ -9,7 +9,22 @@ This document is the v1 contract for the C++20 headers, the C99 ABI, filter/pipe
 - Numerics that can be checked against SciPy/NumPy in CI.
 - C++20 headers usable without the C wrapper; C99 ABI usable from C and Python `ctypes`.
 
-Sample type: **`double`** (`float64`) in v1.
+### 1.1 Sample type
+
+The default sample type is **`double`**, and every v1.0 name (`EcgPipeline`, `EegPipeline<256>`, `ButterworthBandpass`, ...) still means `double`, with unchanged results. The C API is `double` only.
+
+`float` is available for chips without a double-precision FPU: `EcgPipelineF`, `EmgPipelineF`, `EegPipelineF<Window>`, or `Basic*<float>` for the filters. In a `float` pipeline:
+
+- filters, FFT, delay lines, thresholds and outputs are `float`;
+- coefficients are designed in `double` at `configure()` and then rounded;
+- window sums (moving mean and flatline variance) and per-beat RR/HRV arithmetic stay `double`;
+- the usable input range (§2) is the same.
+
+Limits on `float`, checked by `tests/test_float.cpp` against `double` on the same input: identical R indices, beat flags and artifact flags on synthetic ECG from 125 Hz to 2 kHz, RMSSD within `1e-3 ms`, EMG envelope within `1e-5`, relative EEG band powers within `1e-5`. On MIT-BIH, `float` must meet the same limits as `double` (§6.1).
+
+Error grows as the passband edge gets low relative to `fs`: about `1e-5` at 5–15 Hz and 360 Hz, but about `6e-4` for a 0.5–40 Hz, `N = 4` bandpass at 1 kHz (input amplitude ~1). Use `double` for such filters when that matters.
+
+Results are reproducible bit for bit only for the same machine code. Where the compiler may fuse multiply-adds (for example `-march=x86-64-v3`, Cortex-M7), even two pipelines in one program can differ in the last bits; build with `-ffp-contract=off` if that matters.
 
 ## 2. Allocation invariants
 
@@ -310,7 +325,7 @@ SOS coefficient arrays need not equal SciPy’s; time-domain output must.
 
 ### 6.1 ECG detection on real recordings
 
-`tests/validate_mitbih.py` scores the detector on the MIT-BIH Arrhythmia Database: first signal of each record, one-to-one matching within ±150 ms, first 2.5 s skipped, ventricular flutter segments excluded. Records are downloaded from PhysioNet, verified against `tests/mitdb_sha256.txt`, and not committed.
+`tests/validate_mitbih.py` scores the detector on the MIT-BIH Arrhythmia Database: first signal of each record, one-to-one matching within ±150 ms, first 2.5 s skipped, ventricular flutter segments excluded. `--float` scores the single-precision pipeline against the same limits. Records are downloaded from PhysioNet, verified against `tests/mitdb_sha256.txt`, and not committed.
 
 | Set | Sensitivity | Positive predictivity |
 | --- | --- | --- |
@@ -322,9 +337,9 @@ SOS coefficient arrays need not equal SciPy’s; time-domain output must.
 `tests/validate_mcu.py` builds with `arm-none-eabi-g++` and runs on QEMU's Cortex-M4F (software `double`) and Cortex-M7 (hardware `double`):
 
 - the unit tests, all of which must pass;
-- the ECG, EMG and EEG pipelines on a bit-identical input. R peaks must be at the same sample as on desktop, and every other output within `1e-9` (absolute below 1, relative above). Exact equality is not required, because coefficients depend on the platform's math library and compilers may fuse multiply-adds.
+- the ECG, EMG and EEG pipelines on a bit-identical input. R peaks must be at the same sample as on desktop, and every other output within `1e-9` for `double` and `1e-4` for `float` (absolute below 1, relative above). Exact equality is not required, because coefficients depend on the platform's math library and compilers may fuse multiply-adds.
 
-The parity and code-size programs are compiled with `-fno-exceptions -fno-rtti`. CI also builds `examples/board_benchmark` for ESP32 and ESP32-S3, but does not run it. QEMU does not model instruction timing, so no speed is claimed for any microcontroller until it is measured on hardware.
+The parity and code-size programs are compiled with `-fno-exceptions -fno-rtti`. CI also builds `examples/board_benchmark` for ESP32 and ESP32-S3, but does not run it. The script also reports instructions per sample. QEMU does not model how long instructions take, so no speed is claimed for any microcontroller until it is measured on hardware.
 
 ## 7. Benchmarks
 

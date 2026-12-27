@@ -26,10 +26,11 @@ struct EmgConfig {
   double flatline_eps = 1.0e-6;
 };
 
-struct EmgSample {
-  double filtered = 0.0;
-  double rectified = 0.0;
-  double envelope = 0.0;
+template <typename T>
+struct BasicEmgSample {
+  T filtered = T(0);
+  T rectified = T(0);
+  T envelope = T(0);
   bool active = false;
   bool onset = false;
   bool offset = false;
@@ -37,8 +38,13 @@ struct EmgSample {
   std::int64_t sample_index = -1;
 };
 
-class EmgPipeline {
+using EmgSample = BasicEmgSample<double>;
+
+// T is the sample type: double, or float for chips without a double-precision FPU.
+template <typename T>
+class BasicEmgPipeline {
  public:
+  using Sample = BasicEmgSample<T>;
   static constexpr std::size_t kMaxFsWindow = 2048;
 
   bool configure(const EmgConfig& cfg) noexcept {
@@ -54,6 +60,9 @@ class EmgPipeline {
       return false;
     }
     cfg_ = cfg;
+    threshold_ = static_cast<T>(cfg.threshold);
+    rail_ = static_cast<T>(cfg.rail);
+    flat_variance_ = cfg.flatline_eps * cfg.flatline_eps;
     double low = cfg.low_hz;
     double high = cfg.high_hz;
     if (cfg.fs <= 50.0) {
@@ -109,15 +118,15 @@ class EmgPipeline {
     below_count_ = 0;
   }
 
-  EmgSample process(double x) noexcept {
-    EmgSample out{};
+  Sample process(T x) noexcept {
+    Sample out{};
     if (!ready_) {
       return out;
     }
     ++sample_index_;
     out.sample_index = sample_index_;
     out.artifacts = artifact_flags(x);
-    double y = usable_or_zero(x);
+    T y = usable_or_zero(x);
     if (notch_enabled_) {
       y = notch_.process(y);
     }
@@ -125,11 +134,11 @@ class EmgPipeline {
     out.filtered = y;
     out.rectified = std::abs(y);
     mean_square_.push(y * y);
-    out.envelope = std::sqrt(std::max(0.0, mean_square_.mean()));
+    out.envelope = std::sqrt(std::max(T(0), mean_square_.mean()));
 
     out.onset = false;
     out.offset = false;
-    if (out.envelope >= cfg_.threshold) {
+    if (out.envelope >= threshold_) {
       ++above_count_;
       below_count_ = 0;
       if (!active_ && above_count_ >= onset_needed_) {
@@ -152,28 +161,28 @@ class EmgPipeline {
   [[nodiscard]] bool notch_active() const noexcept { return ready_ && notch_enabled_; }
 
  private:
-  std::uint32_t artifact_flags(double x) noexcept {
+  std::uint32_t artifact_flags(T x) noexcept {
     std::uint32_t flags = kArtifactNone;
     if (!is_usable(x)) {
       flags |= kArtifactNonFinite;
-      art_stats_.push(0.0);
+      art_stats_.push(T(0));
       return flags;
     }
-    if (std::abs(x) >= cfg_.rail) {
+    if (std::abs(x) >= rail_) {
       flags |= kArtifactSaturation;
     }
     art_stats_.push(x);
-    if (art_stats_.full() && art_stats_.stddev() <= cfg_.flatline_eps) {
+    if (art_stats_.full() && art_stats_.variance() <= flat_variance_) {
       flags |= kArtifactFlatline;
     }
     return flags;
   }
 
   EmgConfig cfg_{};
-  ButterworthBandpass bp_{};
-  NotchFilter notch_{};
-  MovingMean<kMaxFsWindow> mean_square_{};
-  RuntimeWindowStats<kMaxFsWindow> art_stats_{};
+  BasicButterworthBandpass<T> bp_{};
+  BasicNotchFilter<T> notch_{};
+  MovingMean<kMaxFsWindow, T> mean_square_{};
+  RuntimeWindowStats<kMaxFsWindow, T> art_stats_{};
   std::size_t rms_len_ = 1;
   std::size_t artifact_window_ = 8;
   std::size_t onset_needed_ = 1;
@@ -181,9 +190,15 @@ class EmgPipeline {
   std::size_t above_count_ = 0;
   std::size_t below_count_ = 0;
   std::int64_t sample_index_ = -1;
+  double flat_variance_ = 0.0;
+  T rail_ = T(0);
+  T threshold_ = T(0);
   bool active_ = false;
   bool notch_enabled_ = false;
   bool ready_ = false;
 };
+
+using EmgPipeline = BasicEmgPipeline<double>;
+using EmgPipelineF = BasicEmgPipeline<float>;
 
 }  // namespace biodsp

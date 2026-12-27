@@ -28,6 +28,13 @@ std::uint32_t stuck_at(Pipe& pipe, double level, double activity) {
 
 }  // namespace
 
+// Twins are compared bit for bit, so both must run the same machine code. When the
+// compiler may fuse multiply-adds, two inlined copies of process() can round differently.
+template <typename Pipeline>
+[[gnu::noinline]] auto step(Pipeline& p, double x) {
+  return p.process(x);
+}
+
 int test_robustness() {
   const int start = g_failures;
 
@@ -67,12 +74,12 @@ int test_robustness() {
     for (int i = 0; i < 5000; ++i) {
       const double x = i == 0 ? 0.0 : gen.next();
       const bool hit = i == 1500;
-      const auto a = ecg.process(hit ? bad : x);
-      const auto b = emg.process(hit ? bad : x);
-      const auto c = eeg.process(hit ? bad : x);
-      const auto ar = ecg_ref.process(hit ? 0.0 : x);
-      const auto br = emg_ref.process(hit ? 0.0 : x);
-      const auto cr = eeg_ref.process(hit ? 0.0 : x);
+      const auto a = step(ecg, hit ? bad : x);
+      const auto b = step(emg, hit ? bad : x);
+      const auto c = step(eeg, hit ? bad : x);
+      const auto ar = step(ecg_ref, hit ? 0.0 : x);
+      const auto br = step(emg_ref, hit ? 0.0 : x);
+      const auto cr = step(eeg_ref, hit ? 0.0 : x);
       EXPECT_EQ((a.artifacts & biodsp::kArtifactNonFinite) != 0, hit);
       EXPECT_EQ((b.artifacts & biodsp::kArtifactNonFinite) != 0, hit);
       EXPECT_EQ((c.artifacts & biodsp::kArtifactNonFinite) != 0, hit);
