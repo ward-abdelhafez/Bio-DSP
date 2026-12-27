@@ -315,7 +315,7 @@ def check_ctypes(lib_path: Path) -> None:
     lib = ctypes.CDLL(str(lib_path))
     lib.biodsp_version.restype = ctypes.c_char_p
     ver = lib.biodsp_version().decode()
-    if ver != "1.1.0":
+    if ver != "1.2.0":
         raise SystemExit(f"unexpected version {ver}")
     lib.biodsp_bandpass_create.argtypes = [
         ctypes.POINTER(ctypes.c_void_p),
