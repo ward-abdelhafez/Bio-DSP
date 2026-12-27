@@ -403,4 +403,4 @@ README quotes the numbers from the machine that produced the PR, including CPU m
 
 ## 8. Version
 
-v1.0.0. `biodsp::version()` and `biodsp_version()` return `"1.0.0"`.
+v1.1.0. `biodsp::version()` and `biodsp_version()` return `"1.1.0"`.

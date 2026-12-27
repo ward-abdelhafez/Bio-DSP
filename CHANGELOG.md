@@ -1,0 +1,27 @@
+# Changelog
+
+## 1.1.0
+
+Everything that worked with 1.0.0 still works and gives the same results, apart from the two notes under "Upgrading".
+
+### Added
+
+- **`float` pipelines and filters** (`EcgPipelineF`, `EmgPipelineF`, `EegPipelineF<Window>`) for chips without a double-precision FPU. On an emulated Cortex-M4F they roughly halve RAM and cut the worst 256-sample EEG hop from 772,000 to 84,000 instructions. ECG detection on MIT-BIH is the same as with `double`.
+- **C handles without a heap:** `biodsp_*_create_in()` builds a handle in memory you provide. `BIODSP_C_NO_HEAP` removes the allocating functions, and `BIODSP_C_SINGLE_PRECISION` makes the C API compute in `float`.
+- **HRV without ectopic beats:** `EcgPipeline::hrv()` and `biodsp_ecg_get_hrv()`. In MIT-BIH windows with ectopic beats, the median RMSSD error falls from 100 ms to 2.5 ms. Not suitable for atrial fibrillation.
+- **ECG signal quality:** `EcgPipeline::quality()` and `biodsp_ecg_quality()` rate from 0 to 1 how far recent beats can be trusted.
+- The board benchmark sketch times both `double` and `float`.
+
+### Upgrading
+
+- Class names such as `EcgPipeline` are now aliases of templates. Code that includes the headers is unaffected; a forward declaration like `class EcgPipeline;` no longer compiles.
+- `EcgPipeline` needs about 0.9 KB more memory.
+
+### Known limits
+
+- Nothing has been run or timed on real microcontroller hardware yet.
+- `float` is less accurate for filters with a very low cutoff at a high sample rate (`SPEC.md` §1.1).
+
+## 1.0.0
+
+First release: streaming ECG, EMG and EEG pipelines, Butterworth and notch filters, artifact flags, a C99 API and a command-line tool.
