@@ -46,6 +46,18 @@ typedef struct biodsp_ecg_sample {
   int64_t sample_index;
 } biodsp_ecg_sample;
 
+/* HRV without the intervals next to ectopic or misdetected beats. Fields are only ever
+ * appended; pass sizeof of your struct to biodsp_ecg_get_hrv(). */
+typedef struct biodsp_ecg_hrv {
+  int32_t rr_count; /* intervals looked at */
+  int32_t nn_count; /* intervals kept */
+  int32_t nn_pairs; /* successive differences behind rmssd_ms */
+  int32_t reserved; /* 0 */
+  double mean_nn_ms;
+  double rmssd_ms;
+  double sdnn_ms;
+} biodsp_ecg_hrv;
+
 typedef struct biodsp_emg_sample {
   double filtered;
   double rectified;
@@ -185,6 +197,9 @@ BIODSP_API biodsp_status biodsp_emg_create_in(biodsp_emg** out, void* mem, size_
 BIODSP_API biodsp_status biodsp_eeg_create_in(biodsp_eeg** out, void* mem, size_t mem_size,
                                               const biodsp_eeg_config* cfg);
 
+/* Frozen v1.1 size: the smallest struct_size biodsp_ecg_get_hrv() accepts. */
+#define BIODSP_ECG_HRV_V1_1_SIZE (offsetof(biodsp_ecg_hrv, sdnn_ms) + sizeof(double))
+
 BIODSP_API const char* biodsp_version(void);
 
 /* These allocate the handle on the heap. */
@@ -225,6 +240,8 @@ BIODSP_API void biodsp_ecg_destroy(biodsp_ecg* h);
 BIODSP_API biodsp_status biodsp_ecg_reset(biodsp_ecg* h);
 BIODSP_API biodsp_status biodsp_ecg_process(biodsp_ecg* h, double x, biodsp_ecg_sample* out);
 BIODSP_API int biodsp_ecg_notch_active(const biodsp_ecg* h);
+BIODSP_API biodsp_status biodsp_ecg_get_hrv(const biodsp_ecg* h, biodsp_ecg_hrv* out,
+                                            size_t struct_size);
 
 BIODSP_API biodsp_status biodsp_emg_config_init(biodsp_emg_config* cfg, size_t struct_size);
 BIODSP_API void biodsp_emg_destroy(biodsp_emg* h);
