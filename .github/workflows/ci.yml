@@ -56,12 +56,15 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/mitdb
-          key: mitdb-${{ hashFiles('tests/mitdb_sha256.txt') }}
+          key: mitdb-${{ hashFiles('tests/mitdb_sha256.txt', 'tests/validate_quality.py') }}
 
       - name: MIT-BIH beat detection (subset)
         run: |
           python tests/validate_mitbih.py --exe build/biodsp_ecg_rpeaks
           python tests/validate_mitbih.py --exe build/biodsp_ecg_rpeaks --float
+
+      - name: ECG signal quality under recorded noise (subset)
+        run: python tests/validate_quality.py --exe build/biodsp_ecg_rpeaks
 
       - name: Benchmarks
         run: |

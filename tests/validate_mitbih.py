@@ -49,7 +49,7 @@ def load_hashes() -> dict[str, str]:
     return {name: digest for digest, name in pairs}
 
 
-def fetch(cache: Path, name: str, digest: str) -> bytes:
+def fetch(cache: Path, name: str, digest: str, url: str = URL) -> bytes:
     path = cache / name
     if path.exists():
         data = path.read_bytes()
@@ -57,7 +57,7 @@ def fetch(cache: Path, name: str, digest: str) -> bytes:
             return data
     for attempt in range(4):
         try:
-            with urllib.request.urlopen(URL + name, timeout=60) as r:
+            with urllib.request.urlopen(url + name, timeout=60) as r:
                 data = r.read()
             break
         except OSError:

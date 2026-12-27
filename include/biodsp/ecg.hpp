@@ -97,6 +97,8 @@ class BasicEcgPipeline {
     // A peak is confirmed at most one refractory period late, and both the R search
     // and the slope measurement then look back up to 200 ms from the peak itself.
     const std::size_t history = 2 * refractory_ + 2;
+    history_ = static_cast<std::int64_t>(history);
+    shape_reach_ = std::llround(0.100 * cfg.fs);
     if (!mwi_.configure(mwi_len_) || !raw_hist_.configure(history) ||
         !slope_hist_.configure(history) || !art_stats_.configure(artifact_window_)) {
       ready_ = false;
@@ -114,6 +116,7 @@ class BasicEcgPipeline {
     rr_follows_ = 0;
     rr_contiguous_ = false;
     sample_index_ = -1;
+    last_beat_ = -1;
     learn_start_ = 0;
     last_r_index_ = -1;
     last_qrs_mwi_index_ = -1;
@@ -168,6 +171,7 @@ class BasicEcgPipeline {
     out.integrated = integ;
 
     slope_hist_.push(std::abs(d));
+    quiet_samples_ += integ <= T(0.1) * spki_ ? 1 : 0;
     detect(integ, out);
 
     out.bpm = static_cast<T>(bpm_);
@@ -186,16 +190,43 @@ class BasicEcgPipeline {
     return nn_hrv(rr.data(), rr_.size(), rr_follows_);
   }
 
+  // 0 (unusable) to 1 (clean): how far the beats of the last few seconds can be trusted.
+  // Below 0.5, more than 1 beat in 10 is likely missed or false. Computed on call.
+  [[nodiscard]] double quality() const noexcept {
+    if (!ready_ || !learned_ || beats_seen_ < 3 || sample_index_ - last_beat_ >= silence_) {
+      return 0.0;
+    }
+    double match = 0.0;
+    double quiet = 0.0;
+    for (std::size_t i = 0; i < beat_match_.size(); ++i) {
+      match += static_cast<double>(beat_match_[i]);
+      quiet += static_cast<double>(beat_quiet_[i]);
+    }
+    const double n = static_cast<double>(beat_match_.size());
+    return 1.0 / (1.0 + std::exp(-(kQualityBias + kQualityMatch * match / n + kQualityQuiet * quiet / n)));
+  }
+
   [[nodiscard]] bool ready() const noexcept { return ready_; }
   [[nodiscard]] bool notch_active() const noexcept { return ready_ && notch_enabled_; }
   [[nodiscard]] const EcgConfig& config() const noexcept { return cfg_; }
 
  private:
+  // Shape of a beat: 17 points of the notch-filtered trace, R +/- 100 ms.
+  static constexpr std::size_t kShapePoints = 17;
+  using Shape = std::array<T, kShapePoints>;
+  static constexpr std::size_t kShapesKept = 4;    // so that bigeminy still finds a match
+  static constexpr std::size_t kQualityBeats = 8;
+  // Logistic fit on MIT-BIH with added noise; see SPEC.md 3.7.2.
+  static constexpr double kQualityBias = -12.0;
+  static constexpr double kQualityMatch = 8.0;
+  static constexpr double kQualityQuiet = 10.5;
+
   struct Peak {
     T value = T(0.0);       // MWI height
     T slope = T(0.0);       // max |derivative| over the MWI window ending at the peak
     std::int64_t index = -1;  // MWI peak sample
     std::int64_t r_index = -1;
+    Shape shape{};
   };
 
   std::uint32_t artifact_flags(T x) noexcept {
@@ -230,6 +261,7 @@ class BasicEcgPipeline {
     learn_max_ = T(0.0);
     learned_ = false;
     rr_linked_ = false;
+    reset_quality();
   }
 
   // A trace that stays flat is a detached lead: decaying thresholds would end up
@@ -307,7 +339,61 @@ class BasicEcgPipeline {
       p.slope = std::max(p.slope, slope_hist_.ago(k));
     }
     p.r_index = locate_r(age);
+    p.shape = shape_at(sample_index_ - p.r_index);
     return p;
+  }
+
+  // Zero mean, unit energy, so that a dot product is a correlation. Points outside the
+  // stored history repeat its last value.
+  [[nodiscard]] Shape shape_at(std::int64_t r_age) const noexcept {
+    Shape s{};
+    T mean = T(0);
+    for (std::size_t j = 0; j < kShapePoints; ++j) {
+      const std::int64_t age = r_age - (static_cast<std::int64_t>(j) - 8) * shape_reach_ / 8;
+      s[j] = raw_hist_.ago(static_cast<std::size_t>(std::clamp<std::int64_t>(age, 0, history_ - 1)));
+      mean += s[j];
+    }
+    mean /= static_cast<T>(kShapePoints);
+    T energy = T(0);
+    for (T& v : s) {
+      v -= mean;
+      energy += v * v;
+    }
+    if (energy > T(0)) {
+      const T scale = T(1) / std::sqrt(energy);
+      for (T& v : s) {
+        v *= scale;
+      }
+    }
+    return s;
+  }
+
+  void update_quality(const Peak& p) noexcept {
+    T best = T(0);
+    for (std::size_t i = 0; i < shapes_.size(); ++i) {
+      T dot = T(0);
+      for (std::size_t j = 0; j < kShapePoints; ++j) {
+        dot += p.shape[j] * shapes_[i][j];
+      }
+      best = std::max(best, dot);
+    }
+    if (shapes_.size() > 0) {
+      beat_match_.push_overwrite(best);
+      beat_quiet_.push_overwrite(static_cast<T>(quiet_samples_) / static_cast<T>(sample_index_ - last_beat_));
+    }
+    shapes_.push_overwrite(p.shape);
+    quiet_samples_ = 0;
+    last_beat_ = sample_index_;
+    beats_seen_ = std::min(beats_seen_ + 1, 3);
+  }
+
+  void reset_quality() noexcept {
+    shapes_.clear();
+    beat_match_.clear();
+    beat_quiet_.clear();
+    quiet_samples_ = 0;
+    last_beat_ = sample_index_;
+    beats_seen_ = 0;
   }
 
   // R is the dominant deflection of the notch-filtered trace (3-sample mean) in the
@@ -388,6 +474,7 @@ class BasicEcgPipeline {
     spki_ += gain * (std::min(p.value, T(4.0) * spki_) - spki_);
     update_thresholds();
     candidate_ = Peak{};
+    update_quality(p);
 
     const std::int64_t rr = p.r_index - last_r_index_;
     if (rr_linked_ && rr <= silence_) {
@@ -462,11 +549,19 @@ class BasicEcgPipeline {
   RingBuffer<double, kRrCapacity> rr_{};
   std::uint32_t rr_follows_ = 0;  // see nn_hrv()
   Peak candidate_{};
+  RingBuffer<Shape, kShapesKept> shapes_{};
+  RingBuffer<T, kQualityBeats> beat_match_{};
+  RingBuffer<T, kQualityBeats> beat_quiet_{};
   std::size_t mwi_len_ = 1;
   std::size_t refractory_ = 1;
   std::size_t artifact_window_ = 8;
   std::int64_t t_wave_window_ = 0;
   std::int64_t silence_ = 0;
+  std::int64_t history_ = 1;
+  std::int64_t shape_reach_ = 0;
+  std::int64_t quiet_samples_ = 0;
+  std::int64_t last_beat_ = -1;
+  int beats_seen_ = 0;
   std::int64_t learn_samples_ = 0;
   std::int64_t learn_start_ = 0;
   std::int64_t flat_limit_ = 0;
