@@ -34,6 +34,7 @@ static double pulse(int i) {
 static void test_ecg(void) {
   biodsp_ecg_config cfg;
   biodsp_ecg_sample s;
+  biodsp_ecg_hrv hrv;
   biodsp_ecg* h = NULL;
   int i, run;
   CHECK(biodsp_ecg_config_init(&cfg, sizeof cfg) == BIODSP_OK);
@@ -56,6 +57,8 @@ static void test_ecg(void) {
     }
     CHECK(beats >= 16 && beats <= 20);
     CHECK(fabs(s.bpm - 60.0) < 1.0);
+    CHECK(biodsp_ecg_get_hrv(h, &hrv, sizeof hrv) == BIODSP_OK);
+    CHECK(hrv.nn_count == hrv.rr_count && hrv.nn_count >= 15 && hrv.rmssd_ms < 5.0);
 
     /* Values outside the input range are flagged, in float builds too. */
     CHECK(biodsp_ecg_process(h, 1e300, &s) == BIODSP_OK && (s.artifacts & 4u) != 0);

@@ -15,6 +15,7 @@ int main() {
   test_c_api();
   test_pr_c();
   test_float();
+  test_hrv();
   std::cout << "checks=" << g_checks << " failures=" << g_failures << "\n";
   return (g_failures == before && g_failures == 0) ? 0 : 1;
 }

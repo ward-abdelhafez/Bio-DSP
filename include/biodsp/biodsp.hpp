@@ -8,6 +8,7 @@
 #include "biodsp/fft.hpp"
 #include "biodsp/filter_design.hpp"
 #include "biodsp/filters.hpp"
+#include "biodsp/hrv.hpp"
 #include "biodsp/ring_buffer.hpp"
 #include "biodsp/stats.hpp"
 #include "biodsp/synthetic.hpp"

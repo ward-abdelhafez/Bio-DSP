@@ -1,11 +1,13 @@
 #pragma once
 
 #include "biodsp/filters.hpp"
+#include "biodsp/hrv.hpp"
 #include "biodsp/ring_buffer.hpp"
 #include "biodsp/types.hpp"
 #include "biodsp/window.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 
@@ -44,7 +46,7 @@ class BasicEcgPipeline {
  public:
   using Sample = BasicEcgSample<T>;
   static constexpr std::size_t kMaxFsWindow = 1024;
-  static constexpr std::size_t kRrCapacity = 32;
+  static constexpr std::size_t kRrCapacity = kHrvMaxRr;
   static constexpr std::size_t kMaxMwiWindow = 320;    // 150 ms at 2 kHz is 300
   static constexpr std::size_t kMaxPeakHistory = 832;  // 400 ms at 2 kHz, plus smoothing margin
 
@@ -109,6 +111,8 @@ class BasicEcgPipeline {
     restart_signal_chain();
     art_stats_.reset();
     rr_.clear();
+    rr_follows_ = 0;
+    rr_contiguous_ = false;
     sample_index_ = -1;
     learn_start_ = 0;
     last_r_index_ = -1;
@@ -170,6 +174,16 @@ class BasicEcgPipeline {
     out.rmssd_ms = static_cast<T>(rmssd_);
     out.sdnn_ms = static_cast<T>(sdnn_);
     return out;
+  }
+
+  // HRV over the same intervals as rmssd_ms/sdnn_ms, without those next to ectopic or
+  // misdetected beats. Computed on call; it changes only when a beat is reported.
+  [[nodiscard]] EcgHrv hrv() const noexcept {
+    std::array<double, kRrCapacity> rr{};
+    for (std::size_t i = 0; i < rr_.size(); ++i) {
+      rr[i] = rr_[i];
+    }
+    return nn_hrv(rr.data(), rr_.size(), rr_follows_);
   }
 
   [[nodiscard]] bool ready() const noexcept { return ready_; }
@@ -378,7 +392,11 @@ class BasicEcgPipeline {
     const std::int64_t rr = p.r_index - last_r_index_;
     if (rr_linked_ && rr <= silence_) {
       rr_.push_overwrite(1000.0 * static_cast<double>(rr) / cfg_.fs);
+      rr_follows_ = (rr_follows_ << 1) | (rr_contiguous_ ? 1u : 0u);
+      rr_contiguous_ = true;
       update_hrv();
+    } else {
+      rr_contiguous_ = false;
     }
     rr_linked_ = true;
     last_r_index_ = p.r_index;
@@ -442,6 +460,7 @@ class BasicEcgPipeline {
   DelayLine<kMaxPeakHistory, T> raw_hist_{};
   DelayLine<kMaxPeakHistory, T> slope_hist_{};
   RingBuffer<double, kRrCapacity> rr_{};
+  std::uint32_t rr_follows_ = 0;  // see nn_hrv()
   Peak candidate_{};
   std::size_t mwi_len_ = 1;
   std::size_t refractory_ = 1;
@@ -468,6 +487,7 @@ class BasicEcgPipeline {
   double bpm_ = 0.0, rmssd_ = 0.0, sdnn_ = 0.0;
   bool have_offset_ = false;
   bool rr_linked_ = false;
+  bool rr_contiguous_ = false;
   bool notch_enabled_ = false;
   bool learned_ = false;
   bool ready_ = false;

@@ -516,6 +516,23 @@ int biodsp_ecg_notch_active(const biodsp_ecg* h) {
   return (h != nullptr && h->impl.notch_active()) ? 1 : 0;
 }
 
+biodsp_status biodsp_ecg_get_hrv(const biodsp_ecg* h, biodsp_ecg_hrv* out, size_t struct_size) {
+  if (h == nullptr || out == nullptr || struct_size < BIODSP_ECG_HRV_V1_1_SIZE) {
+    return BIODSP_ERR_INVALID_ARG;
+  }
+  const biodsp::EcgHrv v = h->impl.hrv();
+  biodsp_ecg_hrv full{};
+  full.rr_count = v.rr_count;
+  full.nn_count = v.nn_count;
+  full.nn_pairs = v.nn_pairs;
+  full.mean_nn_ms = v.mean_nn_ms;
+  full.rmssd_ms = v.rmssd_ms;
+  full.sdnn_ms = v.sdnn_ms;
+  std::memset(out, 0, struct_size);
+  std::memcpy(out, &full, struct_size < sizeof(full) ? struct_size : sizeof(full));
+  return BIODSP_OK;
+}
+
 biodsp_status biodsp_emg_config_init(biodsp_emg_config* cfg, size_t struct_size) {
   if (cfg == nullptr || struct_size < sizeof(size_t)) {
     return BIODSP_ERR_INVALID_ARG;

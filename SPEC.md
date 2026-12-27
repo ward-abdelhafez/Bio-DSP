@@ -177,7 +177,7 @@ Streaming Pan-Tompkins, per sample:
 
 Guarantees: `r_index` is strictly increasing, by at least `R` samples. A beat is reported when its MWI peak is confirmed, typically about 200 ms after R; a searchback beat is reported later. `r_index`, not the reporting sample, is the beat time.
 
-Limitations: with an attached lead that carries only noise (asystole), the silence rule eventually lowers the thresholds to the noise and false beats appear (about 10 s at 40 dB SNR). RR intervals are not screened for ectopic beats, so RMSSD/SDNN are not normal-to-normal statistics.
+Limitations: with an attached lead that carries only noise (asystole), the silence rule eventually lowers the thresholds to the noise and false beats appear (about 10 s at 40 dB SNR). `rmssd_ms` and `sdnn_ms` include intervals next to ectopic beats; `hrv()` (§3.7.1) does not.
 
 Definitions (RR in milliseconds):
 
@@ -198,6 +198,19 @@ struct EcgSample {
   std::int64_t sample_index;
 };
 ```
+
+#### 3.7.1 HRV without ectopic beats — `biodsp/hrv.hpp`
+
+`EcgPipeline::hrv()` returns statistics over the same 32 stored intervals, leaving out those next to an ectopic, missed or extra beat. It is computed on call, allocates nothing, and changes only when a beat is reported. The per-sample fields above are unchanged from v1.0.
+
+For interval `i`, `m_i` is the median of the up to nine intervals from `i − 4` to `i + 4`, and `e_i = RR_i / m_i − 1`. Rejected are:
+
+- any interval with `|e_i| > 0.25`;
+- both intervals of an early beat and its pause: `e_i < −0.12`, `e_{i+1} > 0.06`, `|e_i + e_{i+1}| < 0.15`, and `|e_{i−1}| < 0.06` (breathing changes RR gradually).
+
+`mean_nn_ms` and `sdnn_ms` use the intervals kept and need at least 3. `rmssd_ms` uses successive differences where both intervals are kept and no gap lies between them (lead off, or an interval over `4 s`), and needs at least 2. Values are 0 below these minimums. `rr_count`, `nn_count` and `nn_pairs` report how much data was used; short-term estimates need more than the minimum.
+
+Limitations: the rule sees only RR intervals. In atrial fibrillation it rejects genuine intervals and reports too little variability, so use `rmssd_ms` there; `nn_count` well below `rr_count` is a warning sign. Very strong breathing-related variation can be clipped too: on healthy young adults (PhysioNet Fantasia, measured once during design) RMSSD read about 3 ms low on average, and about 19 ms low for the tenth of windows with the highest RMSSD. A premature beat within 12 % of the usual interval is not recognised.
 
 ### 3.8 EMG pipeline — `biodsp/emg.hpp`
 
@@ -278,6 +291,7 @@ Library: `libbiodsp.so` / `libbiodsp.a`
 - Config exposes passband, order, notch, `rail` and `flatline_eps`. EMG also exposes RMS/onset/offset windows and threshold. EEG exposes window, hop, rail and flatline epsilon.
 - Default ECG/EMG rail remains `5.0`; callers with ADC counts or microvolts must set `rail`.
 - `biodsp_ecg_notch_active` / `biodsp_emg_notch_active` report whether the notch is running.
+- `biodsp_ecg_get_hrv(h, out, struct_size)` returns the statistics of §3.7.1. `struct_size` must be at least `BIODSP_ECG_HRV_V1_1_SIZE`; fields are only ever appended.
 - An EEG handle stores only the requested window size.
 - The shared library exports `biodsp_*` symbols only. `SOVERSION` is 1. Static consumers define `BIODSP_STATIC` (CMake does this) so Windows headers do not `dllimport`.
 - Installed and in-tree CMake targets are `biodsp::biodsp`, `biodsp::biodsp_static` and `biodsp::biodsp_headers`. The package config adds the C++ runtime (libc++ on Apple platforms or with `-stdlib=libc++`, otherwise libstdc++) so a C-only project can link the static library.
@@ -342,6 +356,8 @@ SOS coefficient arrays need not equal SciPy’s; time-domain output must.
 | --- | --- | --- |
 | All 48 records (`--all`) | `>= 99.6 %` | `>= 99.7 %` |
 | CI subset (10 mostly difficult records) | `>= 99.2 %` | `>= 99.1 %` |
+
+The same script compares HRV with the expert-labelled normal-to-normal intervals over the same 32 beats, every 8 beats, paced records excluded. The median RMSSD error of `hrv()` must be `<= 1 ms` in windows with only normal beats and `<= 5 ms` in windows with ectopic beats. Atrial fibrillation and flutter are reported but not limited.
 
 ### 6.2 Microcontroller targets
 

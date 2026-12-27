@@ -27,7 +27,7 @@ Hot-path methods (`process`, `push`, `update`) do not allocate, throw, or use RT
 Pipelines:
 
 - **Filters:** Butterworth bandpass (SOS, SciPy order `N`) and 50/60 Hz notch (`iirnotch`, default `Q=30`).
-- **ECG:** Pan-Tompkins (notch, 5–15 Hz bandpass, derivative, square, 150 ms MWI, adaptive thresholds, 200 ms refractory) plus BPM, RMSSD, and SDNN over a 32-interval RR buffer. On all 48 MIT-BIH Arrhythmia Database records: sensitivity 99.67 %, positive predictivity 99.81 % (`tests/validate_mitbih.py --all`; scoring rules in `SPEC.md` §6.1). Beats are reported about 200 ms after the R peak.
+- **ECG:** Pan-Tompkins (notch, 5–15 Hz bandpass, derivative, square, 150 ms MWI, adaptive thresholds, 200 ms refractory) plus BPM, RMSSD, and SDNN over a 32-interval RR buffer. On all 48 MIT-BIH Arrhythmia Database records: sensitivity 99.67 %, positive predictivity 99.81 % (`tests/validate_mitbih.py --all`; scoring rules in `SPEC.md` §6.1). Beats are reported about 200 ms after the R peak. `hrv()` gives RMSSD and SDNN without the intervals next to ectopic or misdetected beats: in MIT-BIH windows that contain ectopic beats, the median RMSSD error drops from 100 ms to 2.5 ms. Not suitable for atrial fibrillation.
 - **EMG:** notch, bandpass, full-wave rectification, 100 ms sliding RMS, onset/offset detector.
 - **EEG:** sliding window with mean removal and Hann taper, in-place radix-2 FFT, absolute and relative delta/theta/alpha/beta/gamma power.
 
@@ -52,6 +52,7 @@ int main() {
     const biodsp::EcgSample s = ecg.process(gen.next());
     if (s.r_peak) {
       // s.r_index, s.bpm, s.rmssd_ms, s.sdnn_ms
+      const biodsp::EcgHrv v = ecg.hrv();  // without ectopic beats: v.rmssd_ms, v.nn_count, ...
     }
   }
 }
