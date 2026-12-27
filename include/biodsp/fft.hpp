@@ -64,7 +64,11 @@ class Radix2Fft {
       for (std::size_t i = 0; i < N; i += len) {
         for (std::size_t j = 0; j < half; ++j) {
           const Complex u = a[i + j];
-          const Complex v = a[i + j + half] * twiddle_[j * step];
+          // Written out: operator* on std::complex also checks for NaN on every call.
+          const Complex x = a[i + j + half];
+          const Complex w = twiddle_[j * step];
+          const Complex v(x.real() * w.real() - x.imag() * w.imag(),
+                          x.real() * w.imag() + x.imag() * w.real());
           a[i + j] = u + v;
           a[i + j + half] = u - v;
         }

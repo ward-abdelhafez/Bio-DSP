@@ -35,6 +35,7 @@ The pipelines store fixed lengths of time, so their size depends on the highest 
 | `BasicEcgPipeline<T, MaxFs>` | 2000 | 50–2000 |
 | `BasicEmgPipeline<T, MaxFs>` | 4096 (`fs` still at most 4000) | 50–4096 |
 | `EegPipeline<Window, T, MaxFs>`, `EegPipelineF<Window, MaxFs>` | 4096 | 1 or more |
+| `MultiEegPipeline<Channels, Window, T, MaxFs>` (§3.9.1) | `2 * Window` | 1 or more |
 
 - `configure()` returns `false` when `fs > MaxFs`.
 - The EMG RMS window can hold `MaxFs / 2` samples (rounded up). `configure()` returns `false` for a longer one.
@@ -293,6 +294,21 @@ Template `EegPipeline<Window>` with `Window` power of two, `32..1024`. Default t
 `process` returns the latest band powers and a `spectrum_ready` flag for that sample.
 
 C API instantiates windows `128, 256, 512, 1024`.
+
+#### 3.9.1 Several channels — `biodsp/multi_eeg.hpp`
+
+`MultiEegPipeline<Channels, Window, T, MaxFs>` (`MultiEegPipelineF<Channels, Window, MaxFs>` for `float`). `MaxFs` defaults to `2 * Window`; `Window` has the same limits as above.
+
+- `process()` takes one frame: a `std::span<const T, Channels>` with one sample per channel, taken at the same instant. All channels share one `MultiEegConfig` (`fs`, `hop`, `rail`, `flatline_eps`, `spread_ffts`).
+- It returns a reference to `bands[c]`, `artifacts[c]`, `spectrum_ready[c]` and `sample_index`. The referenced result is valid until the next call to `process()`, `reset()` or `configure()`.
+- Each channel gives what its own `EegPipeline` would: identical artifact flags and spectrum timing, and band powers within `1e-13` (`double`) or `1e-5` (`float`) of the channel's total power. `tests/test_multi_eeg.cpp` checks this.
+- Channels `2p` and `2p + 1` share one complex FFT, `z = x + i y`. With `Z = FFT(z)`, `X[k] = (Z[k] + conj(Z[N-k])) / 2` and `Y[k] = (Z[k] - conj(Z[N-k])) / 2i`.
+- **Scaling is required.** Before pairing, each channel is multiplied by a power of two that brings its peak to between 0.5 and 1, and its powers are scaled back. Otherwise the rounding error of a loud channel leaks into its quiet partner. With a partner up to `1e9` times larger, each band of the quiet channel must stay within `1e-4` (`float`) or `1e-11` (`double`), relative to that band.
+- A channel that is constant over the whole window has zero power in every band, whatever its partner does.
+- `spread_ffts = false` (default): all channels update on the same frame. `true`: pair `p` updates `p * hop / pairs` frames later (rounded down), which lowers the worst-case work per frame. Windows of different pairs then end up to one hop apart, so do not compare such channels at the same instant.
+- The FFT work buffer is part of the object, so `process()` needs little stack.
+
+There is no C API for it yet.
 
 ### 3.10 Synthetic generators — `biodsp/synthetic.hpp`
 

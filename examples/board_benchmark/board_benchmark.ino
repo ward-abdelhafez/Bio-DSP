@@ -8,6 +8,7 @@
 
 #include <biodsp/biodsp.hpp>
 
+#include <array>
 #include <memory>
 #include <new>
 
@@ -32,8 +33,9 @@ volatile double sink = 0.0;
 
 // Pipelines are allocated one at a time: all of them together do not fit in the
 // static memory of an ESP32. A real program would keep its one pipeline static.
-template <typename Pipeline, typename T, typename Config, typename Gen, typename Read>
-Timing measure(const Config& cfg, Gen& gen, Read read) {
+// next() gives what process() takes: one sample, or one frame of samples.
+template <typename Pipeline, typename Config, typename Next, typename Read>
+Timing measure_input(const Config& cfg, Next next, Read read) {
   Timing t;
   std::unique_ptr<Pipeline> p(new (std::nothrow) Pipeline());
   if (!p || !p->configure(cfg)) {
@@ -41,9 +43,9 @@ Timing measure(const Config& cfg, Gen& gen, Read read) {
     return t;
   }
   for (int i = 0; i < kSamples; ++i) {
-    const T x = static_cast<T>(gen.next());  // not timed
+    const auto x = next();  // not timed
     const uint32_t t0 = micros();
-    const auto out = p->process(x);
+    const auto& out = p->process(x);
     const uint32_t dt = micros() - t0;
     sink = static_cast<double>(read(out));
     t.total_us += dt;
@@ -51,6 +53,11 @@ Timing measure(const Config& cfg, Gen& gen, Read read) {
     if (i % 100 == 0) yield();
   }
   return t;
+}
+
+template <typename Pipeline, typename T, typename Config, typename Gen, typename Read>
+Timing measure(const Config& cfg, Gen& gen, Read read) {
+  return measure_input<Pipeline>(cfg, [&] { return static_cast<T>(gen.next()); }, read);
 }
 
 void report(const char* name, double fs, const Timing& t) {
@@ -124,6 +131,21 @@ void run() {
          measure<biodsp::EegPipeline<256>, double>(eeg_cfg, eeg_gen, alpha));
   report("EEG-256 float", 256.0,
          measure<biodsp::EegPipelineF<256>, float>(eeg_cfg, eeg_gen, alpha));
+
+  // Eight channels at once; a "sample" below is one frame of all eight.
+  const auto frame = [&] {
+    std::array<float, 8> x;
+    for (float& v : x) v = static_cast<float>(eeg_gen.next());
+    return x;
+  };
+  const auto alpha0 = [](const auto& s) { return s.bands[0].alpha_rel; };
+  biodsp::MultiEegConfig multi_cfg;
+  multi_cfg.fs = 256.0;
+  report("EEG-256 float, 8 channels", 256.0,
+         measure_input<biodsp::MultiEegPipelineF<8>>(multi_cfg, frame, alpha0));
+  multi_cfg.spread_ffts = true;
+  report("EEG-256 float, 8 channels, FFTs spread", 256.0,
+         measure_input<biodsp::MultiEegPipelineF<8>>(multi_cfg, frame, alpha0));
 
   Serial.print("Beats found (double, float): ");
   Serial.print(beats);

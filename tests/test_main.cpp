@@ -16,6 +16,7 @@ int main() {
   test_pr_c();
   test_float();
   test_max_fs();
+  test_multi_eeg();
   test_hrv();
   test_quality();
   std::cout << "checks=" << g_checks << " failures=" << g_failures << "\n";

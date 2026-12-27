@@ -29,7 +29,7 @@ Pipelines:
 - **Filters:** Butterworth bandpass (SOS, SciPy order `N`) and 50/60 Hz notch (`iirnotch`, default `Q=30`).
 - **ECG:** Pan-Tompkins (notch, 5–15 Hz bandpass, derivative, square, 150 ms MWI, adaptive thresholds, 200 ms refractory) plus BPM, RMSSD, and SDNN over a 32-interval RR buffer. On all 48 MIT-BIH Arrhythmia Database records: sensitivity 99.67 %, positive predictivity 99.81 % (`tests/validate_mitbih.py --all`; scoring rules in `SPEC.md` §6.1). Beats are reported about 200 ms after the R peak. `hrv()` gives RMSSD and SDNN without the intervals next to ectopic or misdetected beats: in MIT-BIH windows that contain ectopic beats, the median RMSSD error drops from 100 ms to 2.5 ms. Not suitable for atrial fibrillation. `quality()` rates from 0 to 1 how far recent beats can be trusted; with recorded noise added, the 0.5 threshold catches about 85 % of unreliable 10-second windows and passes about 93 % of reliable ones (`tests/validate_quality.py`).
 - **EMG:** notch, bandpass, full-wave rectification, 100 ms sliding RMS, onset/offset detector.
-- **EEG:** sliding window with mean removal and Hann taper, in-place radix-2 FFT, absolute and relative delta/theta/alpha/beta/gamma power.
+- **EEG:** sliding window with mean removal and Hann taper, in-place radix-2 FFT, absolute and relative delta/theta/alpha/beta/gamma power. `MultiEegPipeline` does this for several channels at once in less memory (C++ only).
 
 ## C++20 quick start
 
@@ -57,6 +57,19 @@ int main() {
     }
   }
 }
+```
+
+Several EEG channels sampled together:
+
+```cpp
+biodsp::MultiEegPipelineF<8> eeg;  // 8 channels, 256-sample window, float
+biodsp::MultiEegConfig cfg;
+cfg.fs = 256.0;
+eeg.configure(cfg);
+
+float frame[8] = {};               // one sample per channel
+const auto& out = eeg.process(frame);
+// out.bands[c].alpha_rel, out.artifacts[c], out.spectrum_ready[c]
 ```
 
 ```cpp
@@ -152,11 +165,13 @@ Measured with `arm-none-eabi-g++` 13.2 for Cortex-M4F, shown as `double` / `floa
 | ECG, `MaxFs` 250 | **5.5 / 3.3 KB** | 0.9 / 0.7 KB | 7,500 / 3,200 | 91,000 / 21,000 |
 | EMG | 34.0 / 17.3 KB | 0.2 / 0.1 KB | 7,600 / 1,400 | 8,100 / 1,400 |
 | EMG, `MaxFs` 1000 | **9.2 / 5.0 KB** | 0.2 / 0.1 KB | 7,700 / 1,400 | 8,100 / 1,500 |
-| EEG, 128 samples | 18.9 / 9.7 KB | 3.3 / 1.7 KB | 6,200 / 1,600 | 344,000 / 41,000 |
-| EEG, 256 samples | 21.2 / 10.9 KB | 6.4 / 3.2 KB | 6,700 / 1,600 | 770,000 / 84,000 |
-| EEG, 256 samples, `MaxFs` 256 | **6.9 / 3.8 KB** | 6.4 / 3.2 KB | 6,700 / 1,600 | 770,000 / 84,000 |
-| EEG, 512 samples | 25.8 / 13.5 KB | 12.5 / 6.3 KB | 7,100 / 1,600 | 1,712,000 / 173,000 |
-| EEG, 1024 samples | 35.0 / 18.6 KB | 24.8 / 12.4 KB | 7,000 / 1,500 | 3,777,000 / 357,000 |
+| EEG, 128 samples | 18.9 / 9.7 KB | 3.3 / 1.7 KB | 5,600 / 1,200 | 312,000 / 18,000 |
+| EEG, 256 samples | 21.2 / 11.0 KB | 6.4 / 3.1 KB | 6,200 / 1,200 | 706,000 / 37,000 |
+| EEG, 256 samples, `MaxFs` 256 | **6.9 / 3.8 KB** | 6.4 / 3.1 KB | 6,200 / 1,200 | 706,000 / 37,000 |
+| EEG, 512 samples | 25.8 / 13.5 KB | 12.6 / 6.2 KB | 6,600 / 1,300 | 1,586,000 / 84,000 |
+| EEG, 1024 samples | 35.1 / 18.6 KB | 24.8 / 12.4 KB | 6,500 / 1,200 | 3,520,000 / 179,000 |
+| 8 EEG channels, 256 samples (per frame) | 26.4 / 13.7 KB | 0.4 / 0.1 KB | 39,100 / 11,100 | 3,870,000 / 213,000 |
+| 8 EEG channels, `spread_ffts` (per frame) | 26.4 / 13.7 KB | 0.4 / 0.1 KB | 38,500 / 11,100 | 986,000 / 61,000 |
 
 1 KB = 1000 bytes. `configure()` needs up to 2.4 KB of stack. Code size with `-Os`, including math functions, is about 29 KB for ECG, 25 KB for EMG and 12 KB for EEG. Instruction counts come from an emulator. They are not timings: real chips take more than one cycle for many instructions.
 

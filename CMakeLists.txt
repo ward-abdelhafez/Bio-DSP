@@ -85,6 +85,7 @@ if(BIODSP_BUILD_TESTS)
     tests/test_pr_c.cpp
     tests/test_float.cpp
     tests/test_max_fs.cpp
+    tests/test_multi_eeg.cpp
     tests/test_hrv.cpp
     tests/test_quality.cpp
   )

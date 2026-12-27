@@ -97,11 +97,14 @@ struct Pipes {
   biodsp::BasicEcgPipeline<T, 250> ecg_small;
   biodsp::BasicEmgPipeline<T, 1000> emg_small;
   biodsp::EegPipeline<256, T, 256> eeg256_small;
+  biodsp::MultiEegPipeline<8, 256, T> multi;
+  biodsp::MultiEegPipeline<8, 256, T> multi_spread;
 };
 Pipes<double> g_double;
 Pipes<float> g_float;
 
-template <typename T, typename P, typename Cfg, typename Input, typename Store>
+// X is what process() takes: one sample, or one frame of samples.
+template <typename T, typename X = T, typename P, typename Cfg, typename Input, typename Store>
 void run(const char* name, P& pipe, const Cfg& cfg, Input input, Store store) {
   g_rng = 1;
   g_max_instr = 0;
@@ -111,9 +114,9 @@ void run(const char* name, P& pipe, const Cfg& cfg, Input input, Store store) {
   counter_start();
   const long s = stack_used([&] {
     for (int i = 0; i < kN; ++i) {
-      const T x = static_cast<T>(input(i));
+      const X x = static_cast<X>(input(i));
       const std::uint32_t t0 = counter();
-      const auto out = pipe.process(x);
+      const auto& out = pipe.process(x);
       const std::uint32_t n = instructions(t0, counter());
       g_sum_instr += n;
       if (n > g_max_instr) g_max_instr = n;
@@ -139,6 +142,23 @@ void run_eeg(const char* name, P& pipe) {
     g_out[i][0] = static_cast<double>(s.bands.alpha_abs);
     g_out[i][1] = static_cast<double>(s.bands.beta_abs);
     g_out[i][2] = static_cast<double>(s.bands.delta_rel);
+  });
+}
+
+template <typename T, typename P>
+void run_multi(const char* name, P& pipe, bool spread_ffts) {
+  biodsp::MultiEegConfig g;
+  g.fs = 256.0;
+  g.spread_ffts = spread_ffts;
+  const auto input = [](int i) {
+    std::array<T, 8> x;
+    for (int c = 0; c < 8; ++c) x[static_cast<std::size_t>(c)] = static_cast<T>((c + 1) * eeg_input(i + 3 * c));
+    return x;
+  };
+  run<T, std::array<T, 8>>(name, pipe, g, input, [](int i, const auto& s) {
+    g_out[i][0] = static_cast<double>(s.bands[0].alpha_abs);
+    g_out[i][1] = static_cast<double>(s.bands[5].beta_abs);
+    g_out[i][2] = static_cast<double>(s.bands[7].delta_rel);
   });
 }
 
@@ -181,6 +201,8 @@ void run_all(Pipes<T>& p) {
   run_ecg<T>("ecg-250Hz", p.ecg_small);
   run_emg<T>("emg-1000Hz", p.emg_small);
   run_eeg<T>("eeg256-256Hz", p.eeg256_small);
+  run_multi<T>("eeg256x8", p.multi, false);
+  run_multi<T>("eeg256x8-spread", p.multi_spread, true);
 }
 
 }  // namespace

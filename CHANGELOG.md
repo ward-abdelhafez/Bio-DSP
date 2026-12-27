@@ -3,6 +3,8 @@
 ## Unreleased
 
 - **Smaller pipelines:** a `MaxFs` template parameter sets the highest sample rate a pipeline accepts and sizes its memory to match. From C, use `BIODSP_C_ECG_MAX_FS`, `BIODSP_C_EMG_MAX_FS` and `BIODSP_C_EEG_MAX_FS`. The defaults and all results are unchanged.
+- **Multi-channel EEG:** `MultiEegPipeline<Channels, Window>` and `MultiEegPipelineF` process several channels sampled together. They share tables and run two channels through each FFT. `spread_ffts` optionally spreads the FFTs over time. C++ only for now.
+- **Faster EEG in `float`:** the worst 256-sample hop on an emulated Cortex-M4F falls from 84,000 to 37,000 instructions. Results are unchanged.
 - EEG and ECG pipelines are smaller even with the defaults.
 - `EegPipeline::configure()` now refuses sample rates above 4096 Hz exactly. It used to accept up to just under 4097 Hz.
 
