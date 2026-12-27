@@ -1,0 +1,29 @@
+# Separate from ci.yml because GitHub is often short of Apple Silicon runners: a job
+# that gets no machine is cancelled after 15 minutes and marks its workflow as failed.
+# A cancelled run here does not block a merge; a failed test does (see AGENTS.md).
+name: macOS Apple Silicon
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: macos-arm64-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  macos-arm64:
+    name: macos-arm64
+    runs-on: macos-latest
+    timeout-minutes: 20
+    env:
+      CC: clang
+      CXX: clang++
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/platform-test

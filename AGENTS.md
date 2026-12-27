@@ -135,6 +135,11 @@ Copy this into the PR body and tick every item:
 - [ ] README benchmark table updated if performance-facing code changed
 - [ ] No secrets, no generated `build/` artifacts
 
+## CI before merging
+
+- Every job in the `CI` workflow must pass.
+- `macOS Apple Silicon` runs in its own workflow because GitHub is often short of those machines. If the job was cancelled without getting a machine ("not acquired by Runner"), the PR may be merged. If it ran and failed, fix the cause first.
+
 ## Out of scope for drive-by changes
 
 - Do not add heap-backed “convenience” containers to the core.
