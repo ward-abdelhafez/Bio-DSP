@@ -225,9 +225,11 @@ For interval `i`, `m_i` is the median of the up to nine intervals from `i − 4`
 - any interval with `|e_i| > 0.25`;
 - both intervals of an early beat and its pause: `e_i < −0.12`, `e_{i+1} > 0.06`, `|e_i + e_{i+1}| < 0.15`, and `|e_{i−1}| < 0.06` (breathing changes RR gradually).
 
-`mean_nn_ms` and `sdnn_ms` use the intervals kept and need at least 3. `rmssd_ms` uses successive differences where both intervals are kept and no gap lies between them (lead off, or an interval over `4 s`), and needs at least 2. Values are 0 below these minimums. `rr_count`, `nn_count` and `nn_pairs` report how much data was used; short-term estimates need more than the minimum.
+`mean_nn_ms` and `sdnn_ms` use the intervals kept and need at least 3. `rmssd_ms` uses successive differences where both intervals are kept and no gap lies between them (lead off, or an interval over `4 s`), and needs at least 2. Values are 0 below these minimums. `irregularity_bpm` is the median of `|60000/RR_i − 60000/RR_{i−1}|` over all pairs without a gap between them; it is 0 below 8 such pairs. `irregular` is `irregularity_bpm > 6` (`kHrvIrregularBpm`): the rhythm is too uneven for the other fields to be trusted. The median ignores a few ectopic beats. Rate is used instead of RR because RR varies less in fast atrial fibrillation (Linker 2016, [PMC4860074](https://pmc.ncbi.nlm.nih.gov/articles/PMC4860074/)). It is a hint about these numbers, not a rhythm diagnosis, and it can change from beat to beat: an app that wants a steady message should keep it for a while.
 
-Limitations: the rule sees only RR intervals. In atrial fibrillation it rejects genuine intervals and reports too little variability, so use `rmssd_ms` there; `nn_count` well below `rr_count` is a warning sign. Very strong breathing-related variation can be clipped too: on healthy young adults (PhysioNet Fantasia, measured once during design) RMSSD read about 3 ms low on average, and about 19 ms low for the tenth of windows with the highest RMSSD. A premature beat within 12 % of the usual interval is not recognised.
+`rr_count`, `nn_count` and `nn_pairs` report how much data was used; short-term estimates need more than the minimum.
+
+Limitations: the rule sees only RR intervals. In atrial fibrillation it rejects genuine intervals and reports too little variability, so do not show HRV while `irregular` is set. The per-sample `rmssd_ms` is no substitute: in flagged MIT-BIH windows its median error is smaller in atrial fibrillation (31 against 73 ms) but much larger with frequent ectopic beats (214 against 29 ms), and the flag does not tell the two apart. The flag misses most atrial flutter (often regular), and it also fires for bigeminy, frequent ectopic beats, false detections in noise, and sometimes strong breathing-related variation. Measured once during design with the `float` pipeline on 3 h each of 18 MIT-BIH Atrial Fibrillation Database records, it was set in 98 % of windows in atrial fibrillation and 14 % of windows in other rhythms, most of those in a few records. On healthy people (MIT-BIH Normal Sinus Rhythm Database and Fantasia, annotated beats) it was set about 1 % of the time. A premature beat within 12 % of the usual interval is not recognised.
 
 #### 3.7.2 Signal quality
 
@@ -338,7 +340,7 @@ Library: `libbiodsp.so` / `libbiodsp.a`
 - Config exposes passband, order, notch, `rail` and `flatline_eps`. EMG also exposes RMS/onset/offset windows and threshold. EEG exposes window, hop, rail and flatline epsilon.
 - Default ECG/EMG rail remains `5.0`; callers with ADC counts or microvolts must set `rail`.
 - `biodsp_ecg_notch_active` / `biodsp_emg_notch_active` report whether the notch is running.
-- `biodsp_ecg_get_hrv(h, out, struct_size)` returns the statistics of §3.7.1. `struct_size` must be at least `BIODSP_ECG_HRV_V1_1_SIZE`; fields are only ever appended.
+- `biodsp_ecg_get_hrv(h, out, struct_size)` returns the statistics of §3.7.1. `struct_size` must be at least `BIODSP_ECG_HRV_V1_1_SIZE`; fields are only ever appended. `irregularity_bpm` and `irregular` were added after v1.2.
 - `biodsp_ecg_quality(h)` returns the value of §3.7.2.
 - An EEG handle stores only the requested window size.
 - The shared library exports `biodsp_*` symbols only. `SOVERSION` is 1. Static consumers define `BIODSP_STATIC` (CMake does this) so Windows headers do not `dllimport`.
@@ -406,7 +408,7 @@ SOS coefficient arrays need not equal SciPy’s; time-domain output must.
 | All 48 records (`--all`) | `>= 99.6 %` | `>= 99.7 %` |
 | CI subset (10 mostly difficult records) | `>= 99.2 %` | `>= 99.1 %` |
 
-The same script compares HRV with the expert-labelled normal-to-normal intervals over the same 32 beats, every 8 beats, paced records excluded. The median RMSSD error of `hrv()` must be `<= 1 ms` in windows with only normal beats and `<= 5 ms` in windows with ectopic beats. Atrial fibrillation and flutter are reported but not limited.
+The same script compares HRV with the expert-labelled normal-to-normal intervals over the same 32 beats, every 8 beats, paced records excluded. The median RMSSD error of `hrv()` must be `<= 1 ms` in windows with only normal beats and `<= 5 ms` in windows with ectopic beats. The RMSSD error in atrial fibrillation and flutter is reported but not limited. `irregular` must be set in `>= 90 %` of windows with atrial fibrillation or flutter and in `<= 5 %` of those with only normal beats (`<= 10 %` in the CI subset, where noise causes false beats).
 
 `tests/validate_quality.py` adds electrode-motion, muscle and baseline noise from the MIT-BIH Noise Stress Test Database at 12, 6, 0 and −6 dB, and reads `quality()` every 10 s. With the threshold at 0.5:
 

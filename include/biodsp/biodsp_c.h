@@ -56,6 +56,9 @@ typedef struct biodsp_ecg_hrv {
   double mean_nn_ms;
   double rmssd_ms;
   double sdnn_ms;
+  double irregularity_bpm; /* median beat-to-beat change of 60000 / RR; 0 if too few beats */
+  int32_t irregular;       /* 1: rhythm too uneven to trust the values above; not a diagnosis */
+  int32_t reserved2;       /* 0 */
 } biodsp_ecg_hrv;
 
 typedef struct biodsp_emg_sample {

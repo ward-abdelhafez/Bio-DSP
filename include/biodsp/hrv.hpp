@@ -9,6 +9,7 @@
 namespace biodsp {
 
 inline constexpr std::size_t kHrvMaxRr = 32;
+inline constexpr double kHrvIrregularBpm = 6.0;  // limit of EcgHrv::irregularity_bpm
 
 // Normal-to-normal (NN) statistics: RR intervals next to ectopic, missed or extra
 // beats are left out. Values are 0 until enough intervals remain (see SPEC.md 3.7.1).
@@ -19,7 +20,27 @@ struct EcgHrv {
   double mean_nn_ms = 0.0;
   double rmssd_ms = 0.0;
   double sdnn_ms = 0.0;
+  // Median beat-to-beat change of the instantaneous rate 60000 / RR; 0 until 8 changes are known.
+  double irregularity_bpm = 0.0;
+  // irregularity_bpm > kHrvIrregularBpm: too uneven for the values above, as in atrial
+  // fibrillation or bigeminy. A hint about these numbers, not a diagnosis.
+  bool irregular = false;
 };
+
+namespace detail {
+// Sorts v[0..n), n > 0.
+inline double sorted_median(double* v, std::size_t n) noexcept {
+  for (std::size_t i = 1; i < n; ++i) {
+    const double x = v[i];
+    std::size_t k = i;
+    for (; k > 0 && v[k - 1] > x; --k) {
+      v[k] = v[k - 1];
+    }
+    v[k] = x;
+  }
+  return 0.5 * (v[(n - 1) / 2] + v[n / 2]);
+}
+}  // namespace detail
 
 // rr_ms: n intervals, oldest first. Bit k of `follows` says that the interval k places
 // before the newest one directly follows the interval before it (no gap in between).
@@ -29,6 +50,7 @@ inline EcgHrv nn_hrv(const double* rr_ms, std::size_t n, std::uint32_t follows) 
   constexpr double kPair = 0.12;            // early beat plus pause: short interval ...
   constexpr double kPairLong = 0.06;        // ... followed by a long one ...
   constexpr double kPairSum = 0.15;         // ... that nearly makes up for it
+  constexpr std::size_t kMinChanges = 8;    // for irregularity_bpm
   EcgHrv out;
   n = std::min(n, kHrvMaxRr);
   out.rr_count = static_cast<int>(n);
@@ -36,6 +58,21 @@ inline EcgHrv nn_hrv(const double* rr_ms, std::size_t n, std::uint32_t follows) 
     return out;
   }
   const auto linked = [&](std::size_t i) { return i > 0 && ((follows >> (n - 1 - i)) & 1u) != 0; };
+
+  {
+    std::array<double, kHrvMaxRr> v{};
+    std::size_t m = 0;
+    for (std::size_t i = 1; i < n; ++i) {
+      // Rate, not RR: a fast rhythm varies less in RR, and atrial fibrillation would look regular.
+      if (linked(i) && rr_ms[i] > 0.0 && rr_ms[i - 1] > 0.0) {
+        v[m++] = std::abs(60000.0 / rr_ms[i] - 60000.0 / rr_ms[i - 1]);
+      }
+    }
+    if (m >= kMinChanges) {
+      out.irregularity_bpm = detail::sorted_median(v.data(), m);
+      out.irregular = out.irregularity_bpm > kHrvIrregularBpm;
+    }
+  }
 
   std::array<double, kHrvMaxRr> dev{};  // relative deviation from the local median
   std::array<bool, kHrvMaxRr> keep{};
