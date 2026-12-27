@@ -69,11 +69,13 @@ class EmgPipeline {
       ready_ = false;
       return false;
     }
-    notch_enabled_ = cfg.enable_notch && cfg.notch_hz > 0.0 && cfg.notch_hz < 0.5 * cfg.fs;
-    if (cfg.enable_notch && !notch_enabled_) {
+    if (cfg.enable_notch &&
+        (!is_usable_config(cfg.notch_hz) || !is_usable_config(cfg.notch_q) || !(cfg.notch_hz > 0.0) ||
+         !(cfg.notch_q > 0.0))) {
       ready_ = false;
       return false;
     }
+    notch_enabled_ = cfg.enable_notch && cfg.notch_hz < 0.5 * cfg.fs;
     if (notch_enabled_ && !notch_.configure(cfg.fs, cfg.notch_hz, cfg.notch_q)) {
       ready_ = false;
       return false;

@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 
 int test_pr_c() {
@@ -61,7 +62,7 @@ int test_pr_c() {
   EXPECT_TRUE(ar == nullptr);
 
   biodsp_ecg_config cfg;
-  biodsp_ecg_config_init(&cfg);
+  EXPECT_EQ(biodsp_ecg_config_init(&cfg, sizeof(cfg)), BIODSP_OK);
   EXPECT_EQ(cfg.struct_size, sizeof(cfg));
   cfg.rail = 4096.0;
   biodsp_ecg* h = nullptr;
@@ -70,6 +71,57 @@ int test_pr_c() {
   EXPECT_EQ(biodsp_ecg_process(h, 50.0, &cs), BIODSP_OK);
   EXPECT_EQ(cs.artifacts & 1u, 0u);
   biodsp_ecg_destroy(h);
+
+  // Default notch must not make low sample rates fail configure().
+  for (double fs : {50.0, 100.0, 120.0, 128.0}) {
+    biodsp::EcgPipeline p;
+    biodsp::EcgConfig c;
+    c.fs = fs;
+    EXPECT_TRUE(p.configure(c));
+    if (c.notch_hz < 0.5 * fs) {
+      EXPECT_TRUE(p.notch_active());
+    } else {
+      EXPECT_TRUE(!p.notch_active());
+    }
+
+    biodsp::EmgPipeline m;
+    biodsp::EmgConfig mc2;
+    mc2.fs = fs;
+    EXPECT_TRUE(m.configure(mc2));
+    if (mc2.notch_hz < 0.5 * fs) {
+      EXPECT_TRUE(m.notch_active());
+    } else {
+      EXPECT_TRUE(!m.notch_active());
+    }
+  }
+
+  biodsp::EcgConfig bad = {};
+  bad.fs = 250.0;
+  bad.enable_notch = true;
+  bad.notch_hz = 0.0;
+  EXPECT_TRUE(!ecg.configure(bad));
+  bad.notch_hz = -50.0;
+  EXPECT_TRUE(!ecg.configure(bad));
+  bad.notch_hz = std::numeric_limits<double>::infinity();
+  EXPECT_TRUE(!ecg.configure(bad));
+  bad.notch_hz = std::numeric_limits<double>::quiet_NaN();
+  EXPECT_TRUE(!ecg.configure(bad));
+
+  // config_init must not write past the caller-provided size.
+  unsigned char buf[sizeof(biodsp_ecg_config) + 8];
+  std::memset(buf, 0x5a, sizeof(buf));
+  auto* partial = reinterpret_cast<biodsp_ecg_config*>(buf);
+  EXPECT_EQ(biodsp_ecg_config_init(partial, sizeof(size_t) + sizeof(double)), BIODSP_OK);
+  EXPECT_EQ(buf[sizeof(size_t) + sizeof(double)], 0x5a);
+  EXPECT_EQ(biodsp_ecg_config_init(nullptr, sizeof(cfg)), BIODSP_ERR_INVALID_ARG);
+
+  // A v1.0-sized config is accepted; a short one is not.
+  biodsp_ecg_config short_cfg;
+  EXPECT_EQ(biodsp_ecg_config_init(&short_cfg, sizeof(short_cfg)), BIODSP_OK);
+  short_cfg.struct_size = BIODSP_ECG_CONFIG_V1_0_SIZE - 1;
+  biodsp_ecg* bad_h = nullptr;
+  EXPECT_EQ(biodsp_ecg_create_with_config(&bad_h, &short_cfg), BIODSP_ERR_INVALID_ARG);
+  EXPECT_TRUE(bad_h == nullptr);
 
   return g_failures - start;
 }

@@ -11,7 +11,6 @@ std::atomic<std::size_t> g_allocs{0};
 std::atomic<bool> g_count{false};
 }  // namespace
 
-#if !defined(__SANITIZE_ADDRESS__)
 void* operator new(std::size_t n) {
   if (g_count.load(std::memory_order_relaxed)) {
     g_allocs.fetch_add(1, std::memory_order_relaxed);
@@ -41,7 +40,6 @@ void operator delete[](void* p) noexcept { std::free(p); }
 void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
 void operator delete(void* p, const std::nothrow_t&) noexcept { std::free(p); }
-#endif
 
 int main() {
   biodsp::ButterworthBandpass bp;
@@ -158,10 +156,5 @@ int main() {
 
   const std::size_t n = g_allocs.load();
   std::cout << "streaming allocations=" << n << "\n";
-#if defined(__SANITIZE_ADDRESS__)
-  // ASan owns operator new; the counted loops still exercise the C process path.
-  return 0;
-#else
   return n == 0 ? 0 : 1;
-#endif
 }

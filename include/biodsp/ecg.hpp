@@ -63,12 +63,15 @@ class EcgPipeline {
       ready_ = false;
       return false;
     }
-    // Allow the notch up to Nyquist. 60 Hz at fs = 128 is valid (Nyquist 64 Hz).
-    notch_enabled_ = cfg.enable_notch && cfg.notch_hz > 0.0 && cfg.notch_hz < 0.5 * cfg.fs;
-    if (cfg.enable_notch && !notch_enabled_) {
+    // Reject unusable notch parameters, but skip a notch that sits on or above
+    // Nyquist so default 50 Hz configs still work at low sample rates.
+    if (cfg.enable_notch &&
+        (!is_usable_config(cfg.notch_hz) || !is_usable_config(cfg.notch_q) || !(cfg.notch_hz > 0.0) ||
+         !(cfg.notch_q > 0.0))) {
       ready_ = false;
       return false;
     }
+    notch_enabled_ = cfg.enable_notch && cfg.notch_hz < 0.5 * cfg.fs;
     if (notch_enabled_ && !notch_.configure(cfg.fs, cfg.notch_hz, cfg.notch_q)) {
       ready_ = false;
       return false;

@@ -28,7 +28,9 @@ int main(void) {
   }
 
   biodsp_ecg_config ecfg;
-  biodsp_ecg_config_init(&ecfg);
+  if (biodsp_ecg_config_init(&ecfg, sizeof(ecfg)) != BIODSP_OK) {
+    return fail("ecg config init");
+  }
   if (ecfg.struct_size != sizeof(ecfg) || ecfg.rail != 5.0) {
     return fail("ecg config init");
   }
@@ -55,7 +57,9 @@ int main(void) {
   biodsp_ecg_destroy(ecg);
 
   biodsp_emg_config mcfg;
-  biodsp_emg_config_init(&mcfg);
+  if (biodsp_emg_config_init(&mcfg, sizeof(mcfg)) != BIODSP_OK) {
+    return fail("emg config init");
+  }
   mcfg.rail = 5000.0;
   mcfg.threshold = 0.1;
   biodsp_emg* emg = NULL;
@@ -70,7 +74,9 @@ int main(void) {
   biodsp_emg_destroy(emg);
 
   biodsp_eeg_config gcfg;
-  biodsp_eeg_config_init(&gcfg);
+  if (biodsp_eeg_config_init(&gcfg, sizeof(gcfg)) != BIODSP_OK) {
+    return fail("eeg config init");
+  }
   gcfg.window = 128;
   gcfg.hop = 64;
   biodsp_eeg* eeg = NULL;

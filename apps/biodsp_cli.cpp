@@ -157,6 +157,26 @@ int field_count(const std::string& line) {
       ++n;
     }
   }
+  // Ignore empty trailing fields from a final comma: "0.0,1.5," has two values.
+  while (n > 1) {
+    std::size_t start = 0;
+    int idx = 0;
+    while (idx < n - 1) {
+      start = line.find(',', start) + 1;
+      ++idx;
+    }
+    bool empty = true;
+    for (std::size_t i = start; i < line.size(); ++i) {
+      if (line[i] != ' ' && line[i] != '\t' && line[i] != '\r') {
+        empty = false;
+        break;
+      }
+    }
+    if (!empty) {
+      break;
+    }
+    --n;
+  }
   return n;
 }
 
@@ -179,7 +199,11 @@ bool load_csv(const std::string& path, std::vector<double>& samples, int column)
     }
     samples.push_back(v);
   }
-  return !samples.empty();
+  if (samples.empty()) {
+    std::cerr << "no samples read from " << path << "\n";
+    return false;
+  }
+  return true;
 }
 
 std::ostream& open_out(const std::string& path, std::ofstream& file) {

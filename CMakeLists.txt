@@ -22,7 +22,8 @@ include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 
 add_library(biodsp_headers INTERFACE)
-add_library(biodsp::headers ALIAS biodsp_headers)
+add_library(biodsp::biodsp_headers ALIAS biodsp_headers)
+set_target_properties(biodsp_headers PROPERTIES EXPORT_NAME biodsp_headers)
 target_include_directories(biodsp_headers INTERFACE
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
@@ -56,10 +57,13 @@ set_target_properties(biodsp PROPERTIES
 biodsp_apply_flags(biodsp)
 
 add_library(biodsp_static STATIC src/biodsp_c.cpp)
-add_library(biodsp::static ALIAS biodsp_static)
+add_library(biodsp::biodsp_static ALIAS biodsp_static)
 target_link_libraries(biodsp_static PUBLIC biodsp_headers)
 target_compile_definitions(biodsp_static PUBLIC BIODSP_STATIC)
-set_target_properties(biodsp_static PROPERTIES OUTPUT_NAME biodsp)
+if(UNIX)
+  target_link_libraries(biodsp_static PUBLIC stdc++ m)
+endif()
+set_target_properties(biodsp_static PROPERTIES OUTPUT_NAME biodsp EXPORT_NAME biodsp_static)
 biodsp_apply_flags(biodsp_static)
 
 if(BIODSP_BUILD_CLI)
@@ -99,6 +103,11 @@ if(BIODSP_BUILD_TESTS)
     target_link_options(biodsp_c99 PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
   endif()
   add_test(NAME biodsp_c99 COMMAND biodsp_c99)
+
+  add_executable(biodsp_eeg_nomem tests/test_eeg_nomem.cpp)
+  target_link_libraries(biodsp_eeg_nomem PRIVATE biodsp_static)
+  biodsp_apply_flags(biodsp_eeg_nomem)
+  add_test(NAME biodsp_eeg_nomem COMMAND biodsp_eeg_nomem)
 
   add_executable(biodsp_zero_alloc tests/test_zero_alloc.cpp)
   target_include_directories(biodsp_zero_alloc PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
@@ -148,6 +157,7 @@ install(EXPORT biodspTargets
   DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/biodsp
 )
 
+set(BIODSP_CXX_STANDARD_LIBRARIES "${CMAKE_CXX_STANDARD_LIBRARIES}")
 configure_package_config_file(
   ${CMAKE_CURRENT_SOURCE_DIR}/cmake/biodspConfig.cmake.in
   ${CMAKE_CURRENT_BINARY_DIR}/biodspConfig.cmake
